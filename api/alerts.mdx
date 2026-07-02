@@ -1,0 +1,174 @@
+---
+title: "Teacher Alerts API: Monitor Student Mastery Issues"
+sidebarTitle: "Alerts"
+description: "List, create, and resolve teacher alerts generated when students struggle with math topics. Alerts are auto-generated hourly by the alertGenerator Lambda."
+---
+
+The Alerts API surfaces issues that the `alertGenerator` Lambda detects hourly from mastery data — such as students whose `pKnown` is dropping or consistently stuck below threshold. Teachers can also create alerts manually (e.g. after a classroom observation) and mark them resolved once the issue has been addressed. All active alerts have `resolvedAt: null`; only unresolved alerts are returned by the list endpoint.
+
+---
+
+## Endpoints
+
+### GET /alerts
+
+List active (unresolved) alerts. Filter by `courseId` or its alias `classroomId`. Returns records ordered by `createdAt` descending.
+
+**Authentication:** JWT required
+
+<ParamField query="courseId" type="string">
+  UUID of the course to list alerts for.
+</ParamField>
+<ParamField query="classroomId" type="string">
+  Alias for `courseId` — accepted for backward compatibility with older client versions.
+</ParamField>
+
+```bash
+curl "https://api.example.com/alerts?courseId=course-uuid-here" \
+  -H "Authorization: Bearer <token>"
+```
+
+**Example response:**
+
+```json
+{
+  "data": [
+    {
+      "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+      "alertType": "LOW_MASTERY",
+      "severity": "HIGH",
+      "teacherId": "teacher-uuid",
+      "courseId": "course-uuid",
+      "topicId": "topic-uuid",
+      "studentId": "student-uuid",
+      "payload": { "pKnown": 0.15, "attemptsCount": 8 },
+      "createdAt": "2024-01-15T10:00:00.000Z",
+      "resolvedAt": null
+    }
+  ]
+}
+```
+
+<ResponseField name="id" type="string">Alert UUID.</ResponseField>
+<ResponseField name="alertType" type="string">
+  Type code — see [Alert types](#alert-types) below.
+</ResponseField>
+<ResponseField name="severity" type="string">
+  `LOW`, `MED`, or `HIGH`.
+</ResponseField>
+<ResponseField name="teacherId" type="string">UUID of the teacher who owns the alert.</ResponseField>
+<ResponseField name="courseId" type="string">UUID of the course the alert belongs to.</ResponseField>
+<ResponseField name="topicId" type="string | null">UUID of the topic associated with the alert, if applicable.</ResponseField>
+<ResponseField name="studentId" type="string | null">UUID of the student the alert concerns, if applicable.</ResponseField>
+<ResponseField name="payload" type="object">
+  Arbitrary diagnostic data — shape depends on `alertType`. Common keys: `pKnown` (float), `attemptsCount` (int).
+</ResponseField>
+<ResponseField name="createdAt" type="string">ISO 8601 creation timestamp.</ResponseField>
+<ResponseField name="resolvedAt" type="string | null">
+  ISO 8601 resolution timestamp, or `null` if still active.
+</ResponseField>
+
+---
+
+### POST /alerts
+
+Create an alert manually. Useful when a teacher notices a pattern during class that hasn't yet triggered an automated alert.
+
+**Authentication:** JWT required
+
+<ParamField body="courseId" type="string" required>
+  UUID of the course this alert belongs to.
+</ParamField>
+<ParamField body="teacherId" type="string" required>
+  UUID of the teacher creating the alert.
+</ParamField>
+<ParamField body="alertType" type="string" required>
+  Alert type code (e.g. `LOW_MASTERY`, `HIGH_ERROR_RATE`).
+</ParamField>
+<ParamField body="topicId" type="string">
+  UUID of the topic the alert concerns. Optional.
+</ParamField>
+<ParamField body="studentId" type="string">
+  UUID of the student the alert concerns. Optional — omit for class-wide alerts.
+</ParamField>
+<ParamField body="severity" type="string">
+  `LOW`, `MED`, or `HIGH`. Defaults to `MED` if omitted.
+</ParamField>
+<ParamField body="payload" type="object">
+  Arbitrary JSON payload for diagnostic context. Optional.
+</ParamField>
+
+```bash
+curl -X POST https://api.example.com/alerts \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "courseId": "course-uuid",
+    "teacherId": "teacher-uuid",
+    "alertType": "HIGH_ERROR_RATE",
+    "topicId": "topic-uuid",
+    "studentId": "student-uuid",
+    "severity": "HIGH",
+    "payload": { "errorRate": 0.72, "dominantCode": "ARITH_SUB_BORROW_OMITTED_TENS_G3" }
+  }'
+```
+
+**Response:** `201 Created` — the created `AlertView` object.
+
+---
+
+### PATCH /alerts/:id/resolve
+
+Mark an alert as resolved. Sets `resolvedAt` to the current timestamp. The alert will no longer appear in `GET /alerts` responses.
+
+**Authentication:** JWT required
+
+<ParamField path="id" type="string" required>
+  UUID of the alert to resolve.
+</ParamField>
+
+```bash
+curl -X PATCH https://api.example.com/alerts/a1b2c3d4-e5f6-7890-abcd-ef1234567890/resolve \
+  -H "Authorization: Bearer <token>"
+```
+
+<ResponseField name="id" type="string">Alert UUID.</ResponseField>
+<ResponseField name="resolvedAt" type="string">
+  ISO 8601 timestamp at which the alert was resolved.
+</ResponseField>
+
+<Note>
+  Resolving an alert is idempotent from a data-safety standpoint — calling this endpoint on an already-resolved alert will update `resolvedAt` again. If you need idempotent resolving, check `resolvedAt` before calling.
+</Note>
+
+---
+
+## Alert types
+
+| `alertType` | Description |
+|---|---|
+| `LOW_MASTERY` | Student's `pKnown` for a topic has dropped below the low-mastery threshold (typically < 0.40). |
+| `DECLINING_MASTERY` | Student's `pKnown` shows a sustained downward trend over recent sessions. |
+| `HIGH_ERROR_RATE` | A specific error code is appearing at an unusually high rate for a student or class. |
+| `STUCK_STUDENT` | Student has made many attempts on a topic without improvement — may need direct intervention. |
+
+<Note>
+  `alertType` is an open string field — integrating systems or teacher-authored alerts can use custom types beyond this list. The four above are the canonical types generated by the `alertGenerator` Lambda.
+</Note>
+
+---
+
+## Auto-generation
+
+The `alertGenerator` Lambda runs on an hourly schedule (driven by the `SQS_HOURLY_ALERTS_URL` queue). On each run it:
+
+1. Scans `StudentTopicMastery` records for all active enrollments.
+2. Computes `pKnown` trajectories and compares them against configured thresholds.
+3. Creates `TeacherAlert` records when a threshold is breached — one alert per (student, topic, alertType) combination to avoid duplicates.
+4. Skips students who already have an unresolved alert of the same type for the same topic.
+
+The Lambda is controlled by the `hourlyAlertsEnabled` flag visible in `GET /admin/status`. Unlike the grader and classifier, this killswitch is always reported as `true` (there is no SSM parameter to pause it independently).
+
+<Tip>
+  If you are building a teacher dashboard, poll `GET /alerts?courseId=<id>` every few minutes or use a WebSocket subscription rather than relying solely on the hourly Lambda. Teachers can create urgent alerts at any time via `POST /alerts`.
+</Tip>

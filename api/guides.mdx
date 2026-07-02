@@ -1,0 +1,662 @@
+---
+title: "Guides API: Teacher Worksheet Upload and Management"
+sidebarTitle: "Guides"
+description: "REST endpoints for creating, ingesting, reviewing, and publishing teacher worksheet guides — including presigned S3 URLs, question editing, and results matrix."
+---
+
+The Guides API manages the full teacher-worksheet lifecycle, from PDF upload to student results. A teacher creates a guide, receives a presigned S3 URL to upload the PDF, triggers extraction, reviews and edits the extracted questions in the wizard UI, and finally publishes — which materialises exercises and creates an assignment for all enrolled students. All endpoints require the `TEACHER` role and a valid JWT.
+
+---
+
+## POST /guides
+
+Create a new guide record and receive a presigned S3 `PUT` URL for uploading the worksheet PDF. The guide starts in `UPLOADED` status. Upload the PDF directly to the returned URL, then call `POST /guides/:id/ingest` to start extraction.
+
+**POST** `/guides`
+
+### Request body
+
+<ParamField body="courseId" type="string" required>
+  UUID of the course this guide belongs to. The authenticated teacher must be assigned to this course.
+</ParamField>
+
+<ParamField body="title" type="string" required>
+  Guide title (e.g. `Guía 3 — Fracciones`).
+</ParamField>
+
+<ParamField body="description" type="string">
+  Optional description shown to the teacher in the guides list.
+</ParamField>
+
+<ParamField body="fileName" type="string">
+  Original PDF filename. Used to infer the S3 content type when provided.
+</ParamField>
+
+<ParamField body="dueAt" type="string">
+  ISO 8601 datetime string for the due date (e.g. `2025-09-15T23:59:00Z`). Optional — guides without a due date remain open indefinitely.
+</ParamField>
+
+### Response `201`
+
+```json
+{
+  "guideId": "gd_abc123",
+  "presignedPutUrl": "https://s3.amazonaws.com/innova-guides/guides/uploads/uuid.pdf?X-Amz-...",
+  "sourcePdfKey": "guides/uploads/uuid.pdf"
+}
+```
+
+<ResponseField name="guideId" type="string">
+  UUID of the newly created guide.
+</ResponseField>
+
+<ResponseField name="presignedPutUrl" type="string">
+  S3 presigned `PUT` URL. Upload the PDF with `Content-Type: application/pdf`. The URL expires after the configured TTL (default: 10 minutes).
+</ResponseField>
+
+<ResponseField name="sourcePdfKey" type="string">
+  The S3 object key where the PDF will be stored. Keep this for reference; it is also returned by `GET /guides/:id/source-url`.
+</ResponseField>
+
+### Example
+
+```bash
+# 1. Create the guide
+curl -X POST https://api.innova.app/guides \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "courseId": "crs_def456",
+    "title": "Guía 3 — Fracciones",
+    "dueAt": "2025-09-15T23:59:00Z"
+  }'
+
+# 2. Upload the PDF directly to S3
+curl -X PUT "<presignedPutUrl>" \
+  -H "Content-Type: application/pdf" \
+  --data-binary @guia3.pdf
+```
+
+---
+
+## GET /guides
+
+List the authenticated teacher's guides with optional filters. Results are scoped to courses the teacher leads or assists. Guides that have been archived (`DELETE /guides/:id`) are excluded.
+
+**GET** `/guides`
+
+### Query parameters
+
+<ParamField query="courseId" type="string">
+  Filter by course UUID. Must belong to the teacher.
+</ParamField>
+
+<ParamField query="status" type="string">
+  Filter by guide status. One of: `UPLOADED`, `EXTRACTING`, `EXTRACTION_FAILED`, `GENERATING_SOLUTIONS`, `GENERATION_FAILED`, `REVIEW`, `PUBLISHED`, `ARCHIVED`.
+</ParamField>
+
+<ParamField query="page" type="number">
+  1-based page number. Defaults to `1`.
+</ParamField>
+
+<ParamField query="pageSize" type="number">
+  Items per page. Defaults to `20`, maximum `100`.
+</ParamField>
+
+### Response `200`
+
+```json
+{
+  "items": [ { "id": "gd_abc123", "title": "Guía 3 — Fracciones", "status": "REVIEW", "_count": { "questions": 8, "submissions": 0 } } ],
+  "total": 1,
+  "page": 1,
+  "pageSize": 20
+}
+```
+
+<ResponseField name="items" type="Guide[]">
+  Array of guide records, ordered by creation date descending. Each item includes a `_count` object with `questions` and `submissions` counts.
+</ResponseField>
+
+<ResponseField name="total" type="number">
+  Total matching guides (for pagination controls).
+</ResponseField>
+
+<ResponseField name="page" type="number">
+  Current page number.
+</ResponseField>
+
+<ResponseField name="pageSize" type="number">
+  Items returned per page.
+</ResponseField>
+
+---
+
+## GET /guides/:id
+
+Full guide detail for the wizard UI: the guide record, its extracted questions in sequence order, and each question's current solution (where one exists).
+
+**GET** `/guides/:id`
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Guide UUID.
+</ParamField>
+
+### Response `200`
+
+Returns the guide object with a `questions` array. Each question includes:
+- `topic` — resolved curriculum topic (`id`, `code`, `name`)
+- `domain` — resolved taxonomy domain (`id`, `code`, `name`)
+- `subdomain` — resolved taxonomy subdomain (`id`, `code`, `name`)
+- `solutions` — array with the single current solution (empty if not yet generated)
+
+---
+
+## PATCH /guides/:id
+
+Update guide metadata. All fields are optional — only provided fields are updated.
+
+**PATCH** `/guides/:id`
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Guide UUID.
+</ParamField>
+
+### Request body
+
+<ParamField body="title" type="string">
+  Updated guide title.
+</ParamField>
+
+<ParamField body="description" type="string">
+  Updated description.
+</ParamField>
+
+<ParamField body="dueAt" type="string">
+  Updated ISO 8601 due date.
+</ParamField>
+
+<ParamField body="maxResubmissions" type="number">
+  Maximum number of re-submissions allowed per student. Must be `0` or greater.
+</ParamField>
+
+<ParamField body="showSolutionAfterGrade" type="boolean">
+  When `true`, the canonical solution is revealed to the student after their submission is graded.
+</ParamField>
+
+### Response `200`
+
+Returns the updated guide record.
+
+---
+
+## POST /guides/:id/ingest
+
+Start (or retry) PDF extraction for the uploaded guide. Returns `202 Accepted` immediately — extraction runs asynchronously. The guide status moves to `EXTRACTING` and then to `GENERATING_SOLUTIONS` once the extractor completes successfully.
+
+**POST** `/guides/:id/ingest`
+
+<Note>
+  This endpoint is idempotent for in-progress states: calling it while the guide is already `EXTRACTING` or `GENERATING_SOLUTIONS` returns the current status without re-enqueueing. Call it to retry after `EXTRACTION_FAILED` or `GENERATION_FAILED`.
+</Note>
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Guide UUID.
+</ParamField>
+
+### Response `202`
+
+```json
+{ "status": "EXTRACTING" }
+```
+
+<ResponseField name="status" type="string">
+  The new guide status after the enqueue.
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST https://api.innova.app/guides/gd_abc123/ingest \
+  -H "Authorization: Bearer <token>"
+```
+
+---
+
+## PATCH /guides/:id/questions/:qid
+
+Edit a question, confirm its taxonomy classification, or set its review status to `APPROVED` or `EXCLUDED`. Only `APPROVED` and `EXCLUDED` statuses may be set by the teacher — `EXTRACTED` and `NEEDS_REVIEW` are assigned by the pipeline (ADR-119).
+
+**PATCH** `/guides/:id/questions/:qid`
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Guide UUID.
+</ParamField>
+
+<ParamField path="qid" type="string" required>
+  Question UUID.
+</ParamField>
+
+### Request body
+
+<ParamField body="statementLatex" type="string">
+  Corrected LaTeX for the question statement.
+</ParamField>
+
+<ParamField body="label" type="string">
+  Display label for the question (e.g. `1.a`).
+</ParamField>
+
+<ParamField body="points" type="number">
+  Points value for this question. Must be `0` or greater.
+</ParamField>
+
+<ParamField body="subdomainId" type="string">
+  UUID of the confirmed taxonomy subdomain. **Preferred since v9.1** — sets `domainId` automatically from the subdomain and marks `topicSource` as `TEACHER`.
+</ParamField>
+
+<ParamField body="topicId" type="string">
+  UUID of the confirmed curriculum topic (legacy). Use `subdomainId` for new integrations.
+</ParamField>
+
+<ParamField body="status" type="string">
+  Question review status. Must be `APPROVED` or `EXCLUDED`.
+</ParamField>
+
+### Response `200`
+
+Returns the updated question record.
+
+---
+
+## PATCH /guides/:id/questions/:qid/solution
+
+Save an edited solution for a question. Each save creates a new `GuideSolution` version with `source = TEACHER_EDITED` and marks it as `isCurrent = true`, demoting the previous version. The `stepsJson` is validated against the canonical solution schema (ADR-118) and must contain at least one checkpoint step.
+
+**PATCH** `/guides/:id/questions/:qid/solution`
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Guide UUID.
+</ParamField>
+
+<ParamField path="qid" type="string" required>
+  Question UUID.
+</ParamField>
+
+### Request body
+
+<ParamField body="finalAnswer" type="string" required>
+  The correct final answer as a string (e.g. `"27"`).
+</ParamField>
+
+<ParamField body="stepsJson" type="object" required>
+  Canonical solution object (ADR-118). Must conform to the schema below and include at least one step with `checkpoint: true`.
+
+  <Expandable title="Canonical solution schema">
+    ```json
+    {
+      "final_answer": "27",
+      "points": 1.0,
+      "steps": [
+        {
+          "idx": 0,
+          "latex": "53 - 26",
+          "explanation_es": "Planteamos la resta",
+          "rule": "setup",
+          "checkpoint": false
+        },
+        {
+          "idx": 1,
+          "latex": "= 27",
+          "explanation_es": "Reagrupamos y restamos",
+          "rule": "borrow_and_subtract",
+          "checkpoint": true,
+          "expected_error_tags": ["BORROW_OMITTED"]
+        }
+      ],
+      "alt_paths": []
+    }
+    ```
+  </Expandable>
+</ParamField>
+
+<ParamField body="solutionLatex" type="string">
+  Derived LaTeX render of the full solution. Optional — used for display only, not the source of truth.
+</ParamField>
+
+<ParamField body="expectedErrorTags" type="string[]">
+  Array of error tag codes this question is designed to surface (e.g. `["BORROW_OMITTED", "SUB_BORROW_NO_REGROUP"]`).
+</ParamField>
+
+### Response `200`
+
+Returns the newly created `GuideSolution` record.
+
+<Warning>
+  If `stepsJson` fails schema validation or contains no checkpoint step the request returns `400 Bad Request` with a description of the validation error. The existing solution is left unchanged.
+</Warning>
+
+---
+
+## POST /guides/:id/questions/:qid/regenerate-solution
+
+Re-enqueue LLM solution generation for a single question without changing the guide's overall status. Use this when the auto-generated solution is incorrect and you want a fresh attempt rather than editing it manually. Returns `202 Accepted`.
+
+**POST** `/guides/:id/questions/:qid/regenerate-solution`
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Guide UUID.
+</ParamField>
+
+<ParamField path="qid" type="string" required>
+  Question UUID.
+</ParamField>
+
+### Response `202`
+
+```json
+{ "enqueued": true }
+```
+
+---
+
+## POST /guides/:id/publish
+
+Publish the guide: materialise one `Exercise` per approved question (that has a confirmed topic), create an `Assignment` of kind `GUIDE`, create an `AssignmentTarget` for every actively enrolled student, and flip the guide status to `PUBLISHED`. Students cannot see the guide until this endpoint is called.
+
+**POST** `/guides/:id/publish`
+
+<Warning>
+  The guide must be in `REVIEW` status. All questions must be in either `APPROVED` or `EXCLUDED` status and at least one question must be `APPROVED`. Questions approved without a confirmed topic will still be approved but will not generate an `Exercise` — they are gradable but do not contribute to BKT mastery.
+</Warning>
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Guide UUID. Must currently be in `REVIEW` status.
+</ParamField>
+
+### Response `201`
+
+```json
+{
+  "guide": { "id": "gd_abc123", "status": "PUBLISHED", "publishedAt": "2025-09-01T10:30:00.000Z" },
+  "assignmentId": "asgn_xyz789",
+  "materializedExercises": 7,
+  "approvedWithoutTopic": 1,
+  "studentsAssigned": 28
+}
+```
+
+<ResponseField name="guide" type="object">
+  The updated guide record in `PUBLISHED` status.
+</ResponseField>
+
+<ResponseField name="assignmentId" type="string">
+  UUID of the newly created assignment.
+</ResponseField>
+
+<ResponseField name="materializedExercises" type="number">
+  Number of `Exercise` records created.
+</ResponseField>
+
+<ResponseField name="approvedWithoutTopic" type="number">
+  Number of approved questions that were skipped because they had no confirmed topic.
+</ResponseField>
+
+<ResponseField name="studentsAssigned" type="number">
+  Number of students who received an `AssignmentTarget`.
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST https://api.innova.app/guides/gd_abc123/publish \
+  -H "Authorization: Bearer <token>"
+```
+
+---
+
+## DELETE /guides/:id
+
+Soft-delete (archive) a guide. Sets `status` to `ARCHIVED` and records `archivedAt`. Archived guides are excluded from `GET /guides` results. This transition is irreversible — there is no unarchive endpoint.
+
+**DELETE** `/guides/:id`
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Guide UUID.
+</ParamField>
+
+### Response `200`
+
+Returns the updated guide record with `status: "ARCHIVED"`.
+
+---
+
+## GET /guides/:id/source-url
+
+Get a short-lived presigned S3 `GET` URL to view the original uploaded PDF in the browser. TTL defaults to 300 seconds (configurable via `GUIDES_PRESIGNED_GET_TTL`).
+
+**GET** `/guides/:id/source-url`
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Guide UUID.
+</ParamField>
+
+### Response `200`
+
+```json
+{ "url": "https://s3.amazonaws.com/innova-guides/guides/uploads/uuid.pdf?X-Amz-..." }
+```
+
+<ResponseField name="url" type="string">
+  Presigned S3 GET URL. Valid for the configured TTL (default 5 minutes). Do not cache — request a fresh URL for each viewer session.
+</ResponseField>
+
+---
+
+## GET /guides/:id/results
+
+Results matrix for a published guide: latest submission per student × question combination, with per-question common-error aggregation. Use this to render the teacher's C11 class results dashboard.
+
+**GET** `/guides/:id/results`
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Guide UUID. The guide should be `PUBLISHED` for meaningful results.
+</ParamField>
+
+### Response `200`
+
+<ResponseField name="guideId" type="string">
+  The guide UUID.
+</ResponseField>
+
+<ResponseField name="dueAt" type="string | null">
+  ISO 8601 due date, or `null` if none was set.
+</ResponseField>
+
+<ResponseField name="students" type="StudentSummary[]">
+  Active enrolled students, sorted by display name.
+</ResponseField>
+
+<ResponseField name="questions" type="QuestionSummary[]">
+  Approved questions in sequence order.
+</ResponseField>
+
+<ResponseField name="cells" type="ResultCell[]">
+  Flattened latest-submission-per-cell data. Join on `questionId` + `studentId` to build the matrix.
+
+  <Expandable title="ResultCell fields">
+    <ResponseField name="submissionId" type="string">Submission UUID.</ResponseField>
+    <ResponseField name="questionId" type="string">Question UUID.</ResponseField>
+    <ResponseField name="studentId" type="string">Student UUID.</ResponseField>
+    <ResponseField name="status" type="string">Submission pipeline status.</ResponseField>
+    <ResponseField name="score" type="number | null">Numeric score.</ResponseField>
+    <ResponseField name="isCorrect" type="boolean | null">Whether the submission was graded correct.</ResponseField>
+    <ResponseField name="attemptNumber" type="number">1-based submission attempt number.</ResponseField>
+    <ResponseField name="errorTagCode" type="string | null">Effective error tag (teacher override preferred over pipeline tag).</ResponseField>
+    <ResponseField name="errorTagName" type="string | null">Effective error tag display name.</ResponseField>
+    <ResponseField name="isOverridden" type="boolean">Whether the error tag was set by a teacher override.</ResponseField>
+    <ResponseField name="isLate" type="boolean">Whether the submission was received after the due date.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="commonErrors" type="CommonErrorRow[]">
+  Top-5 error tags per question across all incorrect submissions.
+
+  <Expandable title="CommonErrorRow fields">
+    <ResponseField name="questionId" type="string">Question UUID.</ResponseField>
+    <ResponseField name="tags" type="ErrorTagCount[]">Sorted by `count` descending, max 5 entries.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+---
+
+## GET /guides/:id/submissions/:sid
+
+Submission detail for the results drawer (C11). Returns presigned photo URLs, OCR transcription, alignment data against the canonical solution, and the effective error tag.
+
+**GET** `/guides/:id/submissions/:sid`
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Guide UUID.
+</ParamField>
+
+<ParamField path="sid" type="string" required>
+  Submission UUID.
+</ParamField>
+
+### Response `200`
+
+<ResponseField name="submissionId" type="string">Submission UUID.</ResponseField>
+<ResponseField name="questionSequence" type="number">1-based question position in the guide.</ResponseField>
+<ResponseField name="questionLabel" type="string">Question display label.</ResponseField>
+<ResponseField name="statementLatex" type="string">Question statement in LaTeX.</ResponseField>
+<ResponseField name="status" type="string">Submission pipeline status.</ResponseField>
+<ResponseField name="score" type="number | null">Numeric score.</ResponseField>
+<ResponseField name="isCorrect" type="boolean | null">Whether graded correct.</ResponseField>
+<ResponseField name="attemptNumber" type="number">1-based attempt count.</ResponseField>
+<ResponseField name="transcriptionLatex" type="string | null">Full OCR transcription in LaTeX.</ResponseField>
+<ResponseField name="transcriptionConfidence" type="number | null">OCR confidence.</ResponseField>
+<ResponseField name="alignmentJson" type="object | null">Step-level alignment of the student's work against the canonical solution.</ResponseField>
+<ResponseField name="failureReason" type="string | null">Pipeline failure message when applicable.</ResponseField>
+<ResponseField name="photoUrls" type="string[]">Presigned S3 GET URLs for submission photos (TTL: default 300 seconds).</ResponseField>
+<ResponseField name="errorTagCode" type="string | null">Effective error tag code (teacher override preferred).</ResponseField>
+<ResponseField name="errorTagName" type="string | null">Effective error tag display name.</ResponseField>
+<ResponseField name="isOverridden" type="boolean">Whether the tag was set by a teacher override.</ResponseField>
+
+---
+
+## PATCH /guides/:id/submissions/:sid/error-tag
+
+Override or clear a submission's error tag manually. Stores the override on the submission row so it takes precedence over the pipeline-assigned tag everywhere (results matrix, mastery updates). Pass `errorTagCode: null` to clear a previous override and revert to the pipeline tag.
+
+**PATCH** `/guides/:id/submissions/:sid/error-tag`
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  Guide UUID.
+</ParamField>
+
+<ParamField path="sid" type="string" required>
+  Submission UUID.
+</ParamField>
+
+### Request body
+
+<ParamField body="errorTagCode" type="string | null" required>
+  Error tag code from the catalog (e.g. `SUB_BORROW_NO_REGROUP`), or `null` to clear the override and revert to the pipeline tag.
+</ParamField>
+
+### Response `200`
+
+```json
+{
+  "submissionId": "sub_abc123",
+  "errorTagCode": "SUB_BORROW_NO_REGROUP",
+  "errorTagName": "Resta sin reagrupar",
+  "isOverridden": true
+}
+```
+
+<ResponseField name="submissionId" type="string">Submission UUID.</ResponseField>
+<ResponseField name="errorTagCode" type="string | null">Applied error tag code, or `null` after clearing.</ResponseField>
+<ResponseField name="errorTagName" type="string | null">Applied error tag display name.</ResponseField>
+<ResponseField name="isOverridden" type="boolean">`true` when an override is active; `false` after clearing.</ResponseField>
+
+### Example
+
+```bash
+curl -X PATCH https://api.innova.app/guides/gd_abc123/submissions/sub_xyz/error-tag \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{ "errorTagCode": "SUB_BORROW_NO_REGROUP" }'
+```
+
+---
+
+## Guide state machine
+
+A guide progresses through a defined set of statuses. Invalid transitions are rejected with `400 Bad Request` by `assertTransition` (ADR-119).
+
+```
+UPLOADED
+   │
+   ▼
+EXTRACTING ──────────────────► EXTRACTION_FAILED
+   │                                    │ (retry via POST /ingest)
+   ▼                                    │
+GENERATING_SOLUTIONS ◄──────────────────┘
+   │
+   ├──► GENERATION_FAILED
+   │         │ (retry via POST /ingest)
+   │         │
+   ▼         ▼
+  REVIEW ◄───┘
+   │
+   ▼
+PUBLISHED
+   │
+   ▼
+ARCHIVED
+```
+
+| Status | Description |
+|---|---|
+| `UPLOADED` | Guide record created; PDF upload pending or complete. |
+| `EXTRACTING` | PDF extraction worker is running. |
+| `EXTRACTION_FAILED` | Extraction failed. Call `POST /guides/:id/ingest` to retry. |
+| `GENERATING_SOLUTIONS` | LLM solution-generation worker is running for extracted questions. |
+| `GENERATION_FAILED` | Solution generation failed. Call `POST /guides/:id/ingest` to retry. |
+| `REVIEW` | Extraction and generation complete. Teacher reviews questions in the wizard. |
+| `PUBLISHED` | Guide published; exercises and assignment materialised; visible to students. |
+| `ARCHIVED` | Guide soft-deleted. Hidden from all listings. |
+
+<Note>
+  Nothing is visible to students before `PUBLISHED`. Guides in `REVIEW` or earlier statuses are invisible to the student-facing app regardless of enrollment status.
+</Note>
+
+<Tip>
+  Poll `GET /guides/:id` on a 3-second interval after `POST /guides/:id/ingest` to track progress through `EXTRACTING` → `GENERATING_SOLUTIONS` → `REVIEW`. Typical end-to-end time for a 10-question worksheet is under 60 seconds.
+</Tip>

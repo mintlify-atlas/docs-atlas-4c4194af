@@ -1,0 +1,296 @@
+---
+title: "Mastery API: BKT State and Heatmaps per Student"
+sidebarTitle: "Mastery"
+description: "GET endpoints for per-student BKT mastery state, course-level heatmaps, and IRT-based next-exercise recommendations."
+---
+
+The Mastery API exposes the Bayesian Knowledge Tracing (BKT) state for each student across every curriculum topic they have attempted. Use these endpoints to build mastery dashboards, Student × Unit heatmaps, per-student drilldowns, and adaptive exercise recommendations driven by IRT Fisher information. All mastery records are updated automatically by `POST /attempts` — this API is read-only.
+
+---
+
+## GET /mastery/:studentId
+
+Retrieve per-topic BKT mastery state for a single student across all topics they have ever attempted — regardless of course. Each record includes the current `pKnown` probability and a raw attempt count.
+
+**GET** `/mastery/:studentId`
+
+<Note>
+  Requires a valid JWT. Teachers typically call this scoped to a specific student; the student-facing app calls it with the authenticated student's own ID.
+</Note>
+
+### Path parameters
+
+<ParamField path="studentId" type="string" required>
+  The student's profile UUID.
+</ParamField>
+
+### Response `200`
+
+```json
+{
+  "data": [
+    {
+      "topicCode": "subtraction_borrow",
+      "topicName": "Resta con préstamo",
+      "pKnown": 0.68,
+      "attemptsCount": 14
+    }
+  ]
+}
+```
+
+<ResponseField name="studentId" type="string">
+  The student UUID echoed back.
+</ResponseField>
+
+<ResponseField name="topicCode" type="string">
+  The curriculum topic code (e.g. `T-SUB-BORROW`).
+</ResponseField>
+
+<ResponseField name="topicName" type="string">
+  Human-readable topic name in Spanish (e.g. `Resta con préstamo`).
+</ResponseField>
+
+<ResponseField name="pKnown" type="number">
+  Current BKT probability of mastery — a value between `0` and `1`. Values above `0.95` are conventionally considered mastered.
+</ResponseField>
+
+<ResponseField name="attemptsCount" type="number">
+  Total number of attempts that have contributed to this mastery record.
+</ResponseField>
+
+### Example
+
+```bash
+curl https://api.innova.app/mastery/stu_abc123 \
+  -H "Authorization: Bearer <token>"
+```
+
+---
+
+## GET /mastery/course/:courseId
+
+Full mastery summary for every active student enrolled in a course. Returns the live-topic BKT state per student, their last 20 attempts, and a ranked error-frequency breakdown. Use this to drive the teacher's class-level mastery dashboard.
+
+**GET** `/mastery/course/:courseId`
+
+<Note>
+  Topics are derived from the canonical taxonomy (Domain → Subdomain), not a fixed list. Only subdomains that have real signal in this course (a classified attempt or a BKT record) are included, so new guides surface new subdomains automatically.
+</Note>
+
+### Path parameters
+
+<ParamField path="courseId" type="string" required>
+  UUID of the course.
+</ParamField>
+
+### Response `200`
+
+Array of `CourseStudentMasteryView` objects — one per active enrollment, sorted by join date.
+
+<ResponseField name="studentId" type="string">
+  Student profile UUID.
+</ResponseField>
+
+<ResponseField name="displayName" type="string">
+  Resolved display name. Falls back to the email username prefix when the profile still reads `Nuevo Alumno`.
+</ResponseField>
+
+<ResponseField name="topics" type="TopicMasteryView[]">
+  Per-subdomain mastery rows, sorted by domain then subdomain code.
+
+  <Expandable title="TopicMasteryView fields">
+    <ResponseField name="topicCode" type="string">
+      Subdomain code from the taxonomy.
+    </ResponseField>
+    <ResponseField name="topicName" type="string">
+      Subdomain display name.
+    </ResponseField>
+    <ResponseField name="pKnown" type="number">
+      Mean BKT `pKnown` across the topics under this subdomain. Falls back to attempt accuracy when no BKT record exists, and to the BKT prior (`0.3`) for untouched subdomains.
+    </ResponseField>
+    <ResponseField name="attemptsCount" type="number">
+      Total attempts attributed to this subdomain.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="attempts" type="AttemptHistoryView[]">
+  Last 20 attempts in the course, ordered by most recent first.
+
+  <Expandable title="AttemptHistoryView fields">
+    <ResponseField name="id" type="string">Attempt UUID.</ResponseField>
+    <ResponseField name="exercisePrompt" type="string">Exercise prompt text extracted from the exercise content JSON.</ResponseField>
+    <ResponseField name="isCorrect" type="boolean">Whether the attempt was correct.</ResponseField>
+    <ResponseField name="errorTagCode" type="string | null">Effective error tag code.</ResponseField>
+    <ResponseField name="errorTagName" type="string | null">Error tag display name. `null` when not yet labeled.</ResponseField>
+    <ResponseField name="classifierSource" type="string">`RULE` or `LLM`.</ResponseField>
+    <ResponseField name="confidence" type="number | null">Classifier confidence.</ResponseField>
+    <ResponseField name="createdAt" type="string">ISO 8601 timestamp.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="errorFrequency" type="ErrorFrequencyView[]">
+  Error tags ranked by frequency (incorrect attempts only).
+
+  <Expandable title="ErrorFrequencyView fields">
+    <ResponseField name="errorTagCode" type="string">Error tag code.</ResponseField>
+    <ResponseField name="errorTagName" type="string | null">Error tag display name.</ResponseField>
+    <ResponseField name="count" type="number">Number of occurrences.</ResponseField>
+    <ResponseField name="percentage" type="number">Fraction of total errors (`0`–`1`).</ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Example
+
+```bash
+curl https://api.innova.app/mastery/course/crs_def456 \
+  -H "Authorization: Bearer <token>"
+```
+
+---
+
+## GET /mastery/course/:courseId/heatmap
+
+Student × Unit heatmap with topic drill-down (C12). The outer axis is Domain (unit); the inner drill-down is Subdomain (topic). `pKnown` per unit is the mean of its constituent subdomains. Only units and topics that have live signal in this course are returned — untouched cells are omitted rather than shown as a false `0`.
+
+**GET** `/mastery/course/:courseId/heatmap`
+
+### Path parameters
+
+<ParamField path="courseId" type="string" required>
+  UUID of the course.
+</ParamField>
+
+### Response `200`
+
+<ResponseField name="courseId" type="string">
+  The course UUID echoed back.
+</ResponseField>
+
+<ResponseField name="units" type="HeatmapUnit[]">
+  Ordered list of live curriculum domains (units) for this course.
+
+  <Expandable title="HeatmapUnit fields">
+    <ResponseField name="id" type="string">Domain UUID.</ResponseField>
+    <ResponseField name="code" type="string">Domain code (e.g. `SUBTRACTION`).</ResponseField>
+    <ResponseField name="name" type="string">Domain display name.</ResponseField>
+    <ResponseField name="sequence" type="number">1-based display order, sorted by domain code.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="students" type="HeatmapStudent[]">
+  One row per active enrollment.
+
+  <Expandable title="HeatmapStudent fields">
+    <ResponseField name="studentId" type="string">Student UUID.</ResponseField>
+    <ResponseField name="displayName" type="string">Resolved display name.</ResponseField>
+    <ResponseField name="units" type="UnitCell[]">
+      Per-unit aggregated `pKnown` cells for this student. Only units with at least one live subdomain are included.
+      <Expandable title="UnitCell fields">
+        <ResponseField name="unitId" type="string">Domain UUID (matches `units[].id`).</ResponseField>
+        <ResponseField name="pKnown" type="number">Mean `pKnown` across the unit's live subdomains.</ResponseField>
+        <ResponseField name="topicCount" type="number">Number of live subdomains contributing to this cell.</ResponseField>
+      </Expandable>
+    </ResponseField>
+    <ResponseField name="topics" type="TopicCell[]">
+      Per-subdomain drill-down cells (only subdomains with signal for this student).
+      <Expandable title="TopicCell fields">
+        <ResponseField name="topicId" type="string">Subdomain UUID.</ResponseField>
+        <ResponseField name="unitId" type="string">Parent domain UUID.</ResponseField>
+        <ResponseField name="topicCode" type="string">Subdomain code.</ResponseField>
+        <ResponseField name="topicName" type="string">Subdomain display name.</ResponseField>
+        <ResponseField name="pKnown" type="number">BKT mastery for this subdomain.</ResponseField>
+      </Expandable>
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Example
+
+```bash
+curl https://api.innova.app/mastery/course/crs_def456/heatmap \
+  -H "Authorization: Bearer <token>"
+```
+
+<Tip>
+  Render `pKnown` values with a diverging colour scale: red at `0.0`, yellow at `0.5` (the BKT prior is `0.3`), green at `1.0`. Values below `0.4` reliably indicate a struggling student for that unit.
+</Tip>
+
+---
+
+## GET /mastery/recommend/:courseId/:studentId
+
+IRT Fisher-information next-exercise recommendation. Finds the student's weakest topic (lowest `pKnown`), converts it to an ability estimate θ via the logit transform, then selects the exercise that maximises Fisher information `I(θ) = a² · P(θ) · (1 − P(θ))`. Exercises the student already answered correctly in the last 7 days are excluded.
+
+**GET** `/mastery/recommend/:courseId/:studentId`
+
+### Path parameters
+
+<ParamField path="courseId" type="string" required>
+  UUID of the course to draw exercises from.
+</ParamField>
+
+<ParamField path="studentId" type="string" required>
+  UUID of the student.
+</ParamField>
+
+### Response `200`
+
+```json
+{
+  "exercise": {
+    "id": "ex_xyz789",
+    "problem": "Calcula: 72 − 48",
+    "topicCode": "T-SUB-BORROW",
+    "topicName": "Resta con préstamo",
+    "irtA": 1.2,
+    "irtB": -0.3
+  },
+  "studentTheta": -0.74,
+  "reasoning": "Tema: Resta con préstamo · p=0.32 · θ=-0.74 · Fisher=0.312"
+}
+```
+
+<ResponseField name="exercise" type="object">
+  The recommended exercise.
+
+  <Expandable title="Exercise fields">
+    <ResponseField name="id" type="string">Exercise UUID.</ResponseField>
+    <ResponseField name="problem" type="string">Exercise prompt text.</ResponseField>
+    <ResponseField name="topicCode" type="string">Curriculum topic code.</ResponseField>
+    <ResponseField name="topicName" type="string">Topic display name.</ResponseField>
+    <ResponseField name="irtA" type="number">IRT discrimination parameter `a`.</ResponseField>
+    <ResponseField name="irtB" type="number">IRT difficulty parameter `b` (ability scale).</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="studentTheta" type="number">
+  The student's estimated ability θ on the logit scale, derived from `pKnown` via `log(p / (1−p))`.
+</ResponseField>
+
+<ResponseField name="reasoning" type="string">
+  Human-readable explanation of why this exercise was chosen (useful for debugging).
+</ResponseField>
+
+### Response `404`
+
+Returned when the student has no mastery records yet, or all exercises for their weakest topic have already been answered correctly in the last 7 days.
+
+```json
+{
+  "statusCode": 404,
+  "message": "No available exercises for this student"
+}
+```
+
+### Example
+
+```bash
+curl https://api.innova.app/mastery/recommend/crs_def456/stu_abc123 \
+  -H "Authorization: Bearer <token>"
+```
+
+<Note>
+  A `404` on this endpoint is not an error — it simply means the student has exhausted their current practice pool or has no mastery history yet. Present a fallback exercise or prompt the teacher to add more content for that topic.
+</Note>

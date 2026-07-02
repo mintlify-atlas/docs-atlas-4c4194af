@@ -1,0 +1,136 @@
+{
+  "projectType": "api-service",
+  "projectName": "Innova Backend Serverless",
+  "projectDescription": "Serverless REST API (NestJS + TypeScript + Prisma on AWS Lambda) that orchestrates procedural math-error detection, BKT mastery tracking, and LLM-assisted classification for the SuperProfe / Innova EdTech platform targeting Chilean primary school students.",
+  "theme": "luma",
+  "primaryColor": "#4F46E5",
+  "lightColor": "#EEF2FF",
+  "darkColor": "#1E1B4B",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "architecture"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/rule-engine",
+              "concepts/bkt-mastery",
+              "concepts/guides-pipeline",
+              "concepts/irt-practice"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/environment-variables",
+              "configuration/local-setup",
+              "configuration/deployment"
+            ]
+          },
+          {
+            "group": "Infrastructure",
+            "pages": [
+              "infrastructure/lambda-functions",
+              "infrastructure/sqs-queues",
+              "infrastructure/data-model"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "api/overview",
+              "api/authentication"
+            ]
+          },
+          {
+            "group": "Endpoints",
+            "pages": [
+              "api/attempts",
+              "api/mastery",
+              "api/guides",
+              "api/guide-submissions",
+              "api/assignments-practice",
+              "api/classrooms",
+              "api/skills-items",
+              "api/alerts",
+              "api/parent",
+              "api/admin"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Deterministic rule-engine classifies procedural math errors in <5 ms (Strategy + Factory pattern, one class per topic)",
+    "Bayesian Knowledge Tracing (BKT) updates per-student mastery probability after every attempt",
+    "Asynchronous LLM classification via AWS SQS for unclassified errors (Claude / Anthropic)",
+    "Teacher worksheet pipeline: PDF upload → question extraction → AI solution-key generation → student grading",
+    "IRT 2PL adaptive practice: Fisher-information item picker selects the optimal next exercise",
+    "Multi-role JWT guard (Supabase RS256 JWKS): STUDENT, TEACHER, PARENT, ADMIN",
+    "Six AWS Lambda functions covering HTTP, SQS workers, S3 triggers, and scheduled crons",
+    "MongoDB Atlas telemetry pipeline for raw attempt events and AI job audit records",
+    "Full OpenAPI spec exposed at /docs via @nestjs/swagger"
+  ],
+  "publicApiSurface": [
+    "GET /health",
+    "POST /auth/register",
+    "POST /auth/login",
+    "POST /auth/refresh",
+    "GET /auth/me",
+    "POST /attempts",
+    "POST /attempts/solve-adhoc",
+    "POST /attempts/ocr-extract",
+    "GET /attempts/:id/status",
+    "GET /attempts/:id/detail",
+    "POST /attempts/:id/report",
+    "GET /mastery/:studentId",
+    "GET /mastery/course/:courseId",
+    "GET /mastery/course/:courseId/heatmap",
+    "GET /mastery/recommend/:courseId/:studentId",
+    "POST /guides",
+    "GET /guides",
+    "GET /guides/:id",
+    "PATCH /guides/:id",
+    "POST /guides/:id/ingest",
+    "POST /guides/:id/publish",
+    "GET /guides/:id/results",
+    "GET /student/guides",
+    "POST /student/guides/:id/questions/:qid/submissions",
+    "POST /student/submissions/:id/complete",
+    "GET /student/submissions/:id/status",
+    "POST /assignments",
+    "POST /assignments/recommend",
+    "GET /assignments/student/:id",
+    "POST /practice/assign",
+    "GET /practice/recommend-next",
+    "GET /classrooms/mine",
+    "POST /classrooms/:id/invite",
+    "POST /classrooms/join",
+    "GET /skills",
+    "GET /skills/taxonomy",
+    "GET /skills/error-tags",
+    "GET /items",
+    "POST /items/generate",
+    "GET /alerts",
+    "PATCH /alerts/:id/resolve",
+    "GET /parent/children",
+    "GET /parent/children/:studentId",
+    "GET /admin/error-tags",
+    "PATCH /admin/error-tags/:code/status"
+  ]
+}

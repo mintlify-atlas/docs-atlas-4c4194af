@@ -1,0 +1,440 @@
+---
+title: "Student Guide Submissions API: Upload and Grade Photos"
+sidebarTitle: "Guide Submissions"
+description: "Student-facing endpoints for browsing guides, uploading handwritten answer photos, and polling grading status. All routes require the STUDENT role."
+---
+
+The Guide Submissions API is the student-facing side of the guides workflow. Students browse the published guides assigned to their enrolled courses, upload photos of their handwritten answers to receive presigned S3 URLs, and poll asynchronous grading results once the AI pipeline has finished scoring each submission.
+
+<Note>
+  All endpoints in this module are mounted under `/student` and require a valid JWT issued to a user with the **STUDENT** role. Requests that carry a TEACHER or ADMIN token will be rejected with `403 Forbidden`.
+</Note>
+
+---
+
+## GET /student/guides
+
+List every published guide that belongs to one of the authenticated student's actively enrolled courses. Each entry includes real-time progress counters so the student can see how many questions they have already answered.
+
+**Auth:** JWT (STUDENT)
+
+### Response
+
+<ResponseField name="id" type="string">
+  UUID of the guide.
+</ResponseField>
+
+<ResponseField name="title" type="string">
+  Display title of the guide.
+</ResponseField>
+
+<ResponseField name="description" type="string | null">
+  Optional description provided by the teacher.
+</ResponseField>
+
+<ResponseField name="dueAt" type="string | null">
+  ISO 8601 due-date, or `null` if none is set.
+</ResponseField>
+
+<ResponseField name="totalQuestions" type="number">
+  Number of approved questions in the guide.
+</ResponseField>
+
+<ResponseField name="gradedQuestions" type="number">
+  Number of questions the student has at least one GRADED submission for.
+</ResponseField>
+
+```bash title="Example request"
+curl -X GET https://api.example.com/student/guides \
+  -H "Authorization: Bearer <student_jwt>"
+```
+
+---
+
+## GET /student/guides/:id
+
+Returns the quiz view of a guide — question prompts and figure attachments are included, but solution steps are always hidden. The student's own submission states for each question are nested under each question object.
+
+**Auth:** JWT (STUDENT)
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  UUID of the guide to load.
+</ParamField>
+
+### Response
+
+<ResponseField name="guide" type="object">
+  Top-level guide metadata.
+
+  <Expandable title="guide fields">
+    <ResponseField name="id" type="string">UUID of the guide.</ResponseField>
+    <ResponseField name="title" type="string">Guide title.</ResponseField>
+    <ResponseField name="dueAt" type="string | null">ISO 8601 due date.</ResponseField>
+    <ResponseField name="maxResubmissions" type="number">
+      How many retries the teacher allows per question (1 original + N retries).
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="questions" type="array">
+  Approved questions ordered by `sequence`, each with the student's submission history.
+
+  <Expandable title="question fields">
+    <ResponseField name="id" type="string">Question UUID.</ResponseField>
+    <ResponseField name="sequence" type="number">1-based position in the guide.</ResponseField>
+    <ResponseField name="label" type="string">Short label (e.g. `"1a"`).</ResponseField>
+    <ResponseField name="statementLatex" type="string | null">Question statement in LaTeX.</ResponseField>
+    <ResponseField name="figureKeys" type="string[]">S3 keys for any attached figures.</ResponseField>
+    <ResponseField name="points" type="number">Points this question is worth.</ResponseField>
+    <ResponseField name="submissions" type="array">Student's own attempts, newest first.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+```bash title="Example request"
+curl -X GET https://api.example.com/student/guides/guide_abc123 \
+  -H "Authorization: Bearer <student_jwt>"
+```
+
+---
+
+## POST /student/guides/:id/questions/:qid/submissions
+
+Start a new submission for one guide question. The server creates a submission shell in the database and returns presigned S3 `PUT` URLs — one per photo the student intends to upload.
+
+**Auth:** JWT (STUDENT)
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  UUID of the guide.
+</ParamField>
+
+<ParamField path="qid" type="string" required>
+  UUID of the specific question being answered.
+</ParamField>
+
+### Request body
+
+<ParamField body="photoCount" type="number" required>
+  How many photos of the handwritten work to upload. Must be an integer between **1** and **3** (inclusive).
+</ParamField>
+
+### Response
+
+<ResponseField name="submissionId" type="string">
+  UUID of the newly created submission. Use this ID with the `/complete` and `/status` endpoints.
+</ResponseField>
+
+<ResponseField name="presignedPutUrls" type="string[]">
+  Array of presigned S3 `PUT` URLs. Each URL corresponds to one photo slot. URLs expire after the configured TTL (default 600 s).
+</ResponseField>
+
+<ResponseField name="attemptNumber" type="number">
+  The attempt index for this submission (starts at 1).
+</ResponseField>
+
+```bash title="Example request"
+curl -X POST https://api.example.com/student/guides/guide_abc123/questions/q_def456/submissions \
+  -H "Authorization: Bearer <student_jwt>" \
+  -H "Content-Type: application/json" \
+  -d '{"photoCount": 2}'
+```
+
+```json title="Example response"
+{
+  "submissionId": "sub_11223344-...",
+  "presignedPutUrls": [
+    "https://s3.amazonaws.com/submissions-bucket/submissions/sub_11223344-.../photo1.jpg?X-Amz-...",
+    "https://s3.amazonaws.com/submissions-bucket/submissions/sub_11223344-.../photo2.jpg?X-Amz-..."
+  ],
+  "attemptNumber": 1
+}
+```
+
+<Warning>
+  Presigned PUT URLs expire quickly (default 10 minutes). The student must complete all uploads and call `POST /student/submissions/:id/complete` before the TTL elapses. Expired URLs will be rejected by S3 with a `403` error.
+</Warning>
+
+---
+
+## POST /student/submissions/:id/complete
+
+Confirm that all photos have been uploaded and enqueue the submission for AI grading. The server verifies each photo is present in S3 before accepting the request.
+
+**Auth:** JWT (STUDENT)
+
+Returns **202 Accepted** on success.
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  UUID of the submission to complete (returned by the `createSubmission` call).
+</ParamField>
+
+```bash title="Example request"
+curl -X POST https://api.example.com/student/submissions/sub_11223344-.../complete \
+  -H "Authorization: Bearer <student_jwt>"
+```
+
+<Note>
+  After calling this endpoint, poll `GET /student/submissions/:id/status` to track grading progress. Calling `/complete` again on the same submission returns `400 Bad Request`.
+</Note>
+
+---
+
+## GET /student/submissions/:id/status
+
+Poll the grading status of a submission. Once the AI pipeline finishes, `status` transitions from `GRADING` to `GRADED` and the result fields are populated.
+
+**Auth:** JWT (STUDENT)
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  UUID of the submission to check.
+</ParamField>
+
+### Response
+
+<ResponseField name="id" type="string">
+  Submission UUID.
+</ResponseField>
+
+<ResponseField name="status" type="string">
+  Current lifecycle status. One of: `UPLOADED` · `GRADING` · `GRADED` · `FAILED`.
+</ResponseField>
+
+<ResponseField name="score" type="number | null">
+  Numeric score awarded by the grader, or `null` if not yet graded.
+</ResponseField>
+
+<ResponseField name="isCorrect" type="boolean | null">
+  `true` if the answer was marked correct, `null` while pending.
+</ResponseField>
+
+<ResponseField name="errorTagCode" type="string | null">
+  Machine-readable error tag code (e.g. `"SIGN_ERROR"`), or `null`.
+</ResponseField>
+
+<ResponseField name="errorTagName" type="string | null">
+  Human-readable error tag label, or `null`.
+</ResponseField>
+
+<ResponseField name="diagnosticHint" type="string | null">
+  Diagnostic hint from the error tag, shown to the student after grading.
+</ResponseField>
+
+<ResponseField name="gradedAt" type="string | null">
+  ISO 8601 timestamp when grading completed, or `null`.
+</ResponseField>
+
+```bash title="Example request"
+curl -X GET https://api.example.com/student/submissions/sub_11223344-.../status \
+  -H "Authorization: Bearer <student_jwt>"
+```
+
+```json title="Example response (graded)"
+{
+  "id": "sub_11223344-...",
+  "status": "GRADED",
+  "score": 8,
+  "isCorrect": true,
+  "errorTagCode": null,
+  "errorTagName": null,
+  "diagnosticHint": null,
+  "gradedAt": "2024-09-01T14:32:00.000Z"
+}
+```
+
+---
+
+## GET /student/guides/:id/results
+
+Retrieve the student's per-question grading results for a completed guide. If the teacher has enabled `showSolutionAfterGrade`, the current solution is also returned for questions that have been graded.
+
+**Auth:** JWT (STUDENT)
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  UUID of the guide.
+</ParamField>
+
+### Response
+
+<ResponseField name="guideId" type="string">
+  UUID of the guide.
+</ResponseField>
+
+<ResponseField name="showSolution" type="boolean">
+  Whether solution steps are included in the response (teacher-controlled setting).
+</ResponseField>
+
+<ResponseField name="questions" type="array">
+  Per-question result summary, ordered by `sequence`.
+
+  <Expandable title="question result fields">
+    <ResponseField name="questionId" type="string">Question UUID.</ResponseField>
+    <ResponseField name="sequence" type="number">1-based sequence number.</ResponseField>
+    <ResponseField name="label" type="string">Short label.</ResponseField>
+    <ResponseField name="points" type="number">Max points available.</ResponseField>
+    <ResponseField name="status" type="string">`GRADED`, `UPLOADED`, `GRADING`, `FAILED`, or `NOT_SUBMITTED`.</ResponseField>
+    <ResponseField name="score" type="number | null">Score awarded.</ResponseField>
+    <ResponseField name="isCorrect" type="boolean | null">Whether the answer was correct.</ResponseField>
+    <ResponseField name="errorTagCode" type="string | null">Error tag code if incorrect.</ResponseField>
+    <ResponseField name="errorTagName" type="string | null">Human-readable error label.</ResponseField>
+    <ResponseField name="solution" type="object | null">Current solution object if `showSolution` is `true` and the question is graded; `null` otherwise.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+```bash title="Example request"
+curl -X GET https://api.example.com/student/guides/guide_abc123/results \
+  -H "Authorization: Bearer <student_jwt>"
+```
+
+---
+
+## GET /student/guides/:id/scan-page-url
+
+Get a short-lived presigned S3 `PUT` URL for uploading a full-page photo. Use this URL before calling `POST /student/guides/:id/scan-page` to let the server auto-detect and split individual exercises.
+
+**Auth:** JWT (STUDENT)
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  UUID of the guide.
+</ParamField>
+
+### Response
+
+<ResponseField name="photoKey" type="string">
+  The S3 object key that was pre-allocated. Pass this value to the `scan-page` endpoint.
+</ResponseField>
+
+<ResponseField name="presignedUrl" type="string">
+  Presigned S3 `PUT` URL. Upload the JPEG page photo directly to this URL from the client.
+</ResponseField>
+
+```bash title="Example request"
+curl -X GET https://api.example.com/student/guides/guide_abc123/scan-page-url \
+  -H "Authorization: Bearer <student_jwt>"
+```
+
+---
+
+## POST /student/guides/:id/scan-page
+
+Submit a full-page scan photo for OCR-based auto-detection. The server downloads the photo from S3, runs the multi-exercise OCR pipeline, then positionally aligns each detected exercise to a guide question (exercise at index 0 → question with `sequence = 1`, and so on). One `GuideSubmission` is created per matched pair and immediately enqueued for AI grading.
+
+**Auth:** JWT (STUDENT)
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  UUID of the guide.
+</ParamField>
+
+### Request body
+
+<ParamField body="photoKey" type="string" required>
+  The S3 object key returned by `GET /student/guides/:id/scan-page-url`. The photo must already be uploaded to S3 before calling this endpoint.
+</ParamField>
+
+### Response
+
+<ResponseField name="photoKey" type="string">
+  The S3 key of the page photo that was processed.
+</ResponseField>
+
+<ResponseField name="matched" type="number">
+  Number of exercises successfully matched to guide questions and enqueued for grading.
+</ResponseField>
+
+<ResponseField name="submissions" type="array">
+  Per-question submission summary.
+
+  <Expandable title="submission entry fields">
+    <ResponseField name="questionId" type="string">Question UUID.</ResponseField>
+    <ResponseField name="sequence" type="number">Question sequence number.</ResponseField>
+    <ResponseField name="submissionId" type="string | null">UUID of the created submission, or `null` if skipped.</ResponseField>
+    <ResponseField name="skipped" type="boolean">`true` if the question was skipped due to the resubmission cap.</ResponseField>
+    <ResponseField name="reason" type="string | undefined">`"limit_reached"` when `skipped` is `true`.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+```bash title="Example request"
+curl -X POST https://api.example.com/student/guides/guide_abc123/scan-page \
+  -H "Authorization: Bearer <student_jwt>" \
+  -H "Content-Type: application/json" \
+  -d '{"photoKey": "guide-scans/guide_abc123/student_xyz/abc.jpg"}'
+```
+
+```json title="Example response"
+{
+  "photoKey": "guide-scans/guide_abc123/student_xyz/abc.jpg",
+  "matched": 3,
+  "submissions": [
+    { "questionId": "q_001", "sequence": 1, "submissionId": "sub_aaa", "skipped": false },
+    { "questionId": "q_002", "sequence": 2, "submissionId": "sub_bbb", "skipped": false },
+    { "questionId": "q_003", "sequence": 3, "submissionId": "sub_ccc", "skipped": false }
+  ]
+}
+```
+
+<Tip>
+  Questions that exceed the teacher's `maxResubmissions` cap are automatically skipped and appear with `"skipped": true` and `"reason": "limit_reached"`. Questions beyond the detected exercise count are simply not submitted.
+</Tip>
+
+---
+
+## Submission workflow
+
+Use this sequence for standard single-question photo submissions.
+
+<Steps>
+  <Step title="Start the submission">
+    Call `POST /student/guides/:id/questions/:qid/submissions` with `photoCount` (1–3). Save the returned `submissionId` and `presignedPutUrls`.
+
+    ```bash
+    curl -X POST .../student/guides/guide_abc/questions/q_def/submissions \
+      -H "Authorization: Bearer <token>" \
+      -d '{"photoCount": 1}'
+    ```
+  </Step>
+  <Step title="Upload photos directly to S3">
+    `PUT` each photo binary directly to the corresponding presigned URL. No authentication header is needed — the signature is embedded in the URL.
+
+    ```bash
+    curl -X PUT "<presignedPutUrl>" \
+      -H "Content-Type: image/jpeg" \
+      --data-binary @answer_photo.jpg
+    ```
+  </Step>
+  <Step title="Confirm completion">
+    Call `POST /student/submissions/:id/complete`. The server verifies that every photo has landed in S3, then enqueues the submission for AI grading. Returns **202 Accepted**.
+
+    ```bash
+    curl -X POST .../student/submissions/sub_11223344.../complete \
+      -H "Authorization: Bearer <token>"
+    ```
+  </Step>
+  <Step title="Poll for grading result">
+    Call `GET /student/submissions/:id/status` periodically until `status` is `GRADED` (or `FAILED`). A reasonable polling interval is every 5–10 seconds.
+
+    ```bash
+    curl .../student/submissions/sub_11223344.../status \
+      -H "Authorization: Bearer <token>"
+    ```
+  </Step>
+  <Step title="View full guide results">
+    Once all questions are graded, fetch the complete results page with `GET /student/guides/:id/results`.
+
+    ```bash
+    curl .../student/guides/guide_abc/results \
+      -H "Authorization: Bearer <token>"
+    ```
+  </Step>
+</Steps>

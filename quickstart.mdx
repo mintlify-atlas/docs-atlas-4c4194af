@@ -1,47 +1,195 @@
 ---
-title: "Quickstart"
-description: "Begin with a guide on the fastest path to a successful outcome"
+title: "Get started with Innova Backend Serverless"
+sidebarTitle: "Quickstart"
+description: "Set up the Innova API locally, run your first authenticated request, and submit a student attempt in under ten minutes."
 ---
 
-Describe how someone begins using your product. What is the first thing they need to do? Are there any prerequisites?
+By the end of this guide you will have the Innova API running on `http://localhost:3000`, a valid JWT in hand, and a successful student attempt response from the rule engine — all without touching real AWS infrastructure. Local SQS and S3 are emulated by LocalStack inside Docker, so every code path (including the telemetry FIFO queue and the LLM fallback queue) works on your laptop.
 
-A quickstart should take someone from zero to using your product. They'll get a quick win and a sense of what they can accomplish.
-
-## Prerequisites
-
-Before you begin, you must have:
-
-- Requirement one (for example, Node.js 18+, a free account, an API key)
-- Requirement two (for example, a compatible device, a compatible browser, a compatible operating system)
-
-## Get started
+## Setup
 
 <Steps>
-  <Step title="Install">
-    Describe how to install your product or sign up.
+  <Step title="Prerequisites">
+    Make sure the following are installed before you begin:
+
+    | Tool | Minimum version | Notes |
+    |---|---|---|
+    | Node.js | ≥20 | Use `nvm` or `fnm` to manage versions |
+    | pnpm | ≥9 | `corepack enable && corepack prepare pnpm@latest --activate` |
+    | Docker + Docker Compose | v2 | Required for MongoDB and LocalStack |
+    | Supabase project | — | Needed for Auth (JWKS endpoint) and Postgres |
+
+    You can create a free Supabase project at [supabase.com](https://supabase.com). Copy the **Project URL**, **anon key**, and **service role key** from the project dashboard — you will need them in the next step.
+  </Step>
+
+  <Step title="Install dependencies">
+    Clone the repository and install Node packages with pnpm:
 
     ```bash
-    npm install your-package
+    git clone https://github.com/vruizz22/innova-backend-serverless.git
+    cd innova-backend-serverless
+    pnpm install
     ```
   </Step>
-  <Step title="Configure">
-    Describe any setup or configuration needed before first use.
+
+  <Step title="Configure environment">
+    Copy the example environment file and fill in the required values:
 
     ```bash
-    your-cli init
+    cp .env.example .env
+    ```
+
+    Open `.env` and set at minimum the five required variables below. Leave optional variables (AI provider keys, Resend, CORS) blank for local development.
+
+    | Variable | Description | Example value |
+    |---|---|---|
+    | `DATABASE_URL` | Supabase Postgres connection string (local dev uses `:5433`) | `postgresql://postgres:innova_secret@localhost:5433/innova_dev_db?schema=public` |
+    | `MONGODB_URI` | MongoDB Atlas or local telemetry connection | `mongodb://root:innova_mongo_secret@localhost:27017/innova_telemetry_local?authSource=admin` |
+    | `SUPABASE_URL` | Your Supabase project URL | `https://<project-ref>.supabase.co` |
+    | `SUPABASE_SERVICE_ROLE_KEY` | Server-only admin key (bypasses RLS) | From Supabase dashboard → Settings → API |
+    | `AWS_REGION` | AWS region for SQS/S3 resources | `us-east-1` |
+
+    The remaining `SQS_*` URLs in `.env.example` are pre-filled with LocalStack-compatible placeholders. Swap in real ARNs only when deploying to AWS.
+  </Step>
+
+  <Step title="Start local infra">
+    Bring up MongoDB 7 and LocalStack (SQS + S3) in the background:
+
+    ```bash
+    docker compose up -d
+    ```
+
+    Verify the containers are healthy:
+
+    ```bash
+    docker compose ps
+    ```
+
+    You should see both `mongodb` and `localstack` in a running state. Postgres comes from Supabase (or a local instance pointed to by `DATABASE_URL`) — it is not managed by Docker Compose in this project.
+  </Step>
+
+  <Step title="Apply migrations and seed">
+    Run the Prisma migration to create all tables in Postgres, then seed the database with a demo school, courses, students, and exercises:
+
+    ```bash
+    pnpm prisma migrate dev
+    pnpm prisma db seed
+    ```
+
+    To also import the full `innova-ai-engine` error taxonomy into the `ErrorTag` table (required for the admin catalog and LLM classifier), run:
+
+    ```bash
+    pnpm seed:full
     ```
   </Step>
-  <Step title="Run it">
-    Show the first thing a user does to see it working.
+
+  <Step title="Start the dev server">
+    Launch the NestJS dev server with hot reload:
 
     ```bash
-    your-cli start
+    pnpm start:dev
     ```
+
+    NestJS will print its bootstrap log to the terminal. Wait for the `Nest application successfully started` message — the server is now listening on `http://localhost:3000`.
+  </Step>
+
+  <Step title="Verify health">
+    In a separate terminal, confirm the API is up:
+
+    ```bash
+    curl http://localhost:3000/health
+    ```
+
+    Expected response:
+
+    ```json
+    { "status": "ok" }
+    ```
+
+    A `200 OK` with this body means the NestJS app, Prisma connection, and Mongoose connection all initialised successfully.
+  </Step>
+
+  <Step title="Browse Swagger UI">
+    Open [http://localhost:3000/docs](http://localhost:3000/docs) in your browser to explore the full interactive OpenAPI specification. Every endpoint is documented with request/response schemas generated directly from the TypeScript DTOs.
+
+    The raw OpenAPI JSON is available at [http://localhost:3000/docs/openapi.json](http://localhost:3000/docs/openapi.json).
   </Step>
 </Steps>
 
-<Tip>
-  Give people a way to get help. This could be a link to a support page, a chat with a customer support agent, or a forum for your product.
+## Your first API call
 
-  Example: Need help? Reach out to us at [support@yourcompany.com](mailto:support@yourcompany.com).
+### 1. Obtain a JWT
+
+Log in with a demo teacher account to receive a Supabase JWT. If you have not created demo users yet, see the [tip below](#seed-demo-auth-users) about `pnpm seed:auth`.
+
+```bash
+curl -X POST http://localhost:3000/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"teacher@demo.com","password":"your_password"}'
+```
+
+A successful response returns an `accessToken` (RS256 JWT signed by Supabase):
+
+```json
+{
+  "data": {
+    "accessToken": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...",
+    "user": { "id": "...", "email": "teacher@demo.com", "role": "TEACHER" }
+  }
+}
+```
+
+Copy the value of `accessToken` — you will pass it as a Bearer token in every subsequent request.
+
+### 2. Submit a student attempt
+
+Send a `POST /attempts` request with the student's `steps` array and `finalAnswer`. The rule engine will classify the procedural error synchronously and return the `errorTag` and updated `pKnown` mastery value in the response.
+
+```bash
+curl -X POST http://localhost:3000/attempts \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer <YOUR_JWT>' \
+  -d '{
+    "studentId": "<student-uuid>",
+    "exerciseId": "<exercise-uuid>",
+    "steps": ["23", "-", "17", "=", "14"],
+    "finalAnswer": "14",
+    "isCorrect": false
+  }'
+```
+
+A classified response looks like:
+
+```json
+{
+  "data": {
+    "attemptId": "clx...",
+    "isCorrect": false,
+    "errorTag": "SUBTRACTION_BORROW_OMISSION",
+    "confidence": 0.92,
+    "source": "rule",
+    "pKnown": 0.28
+  }
+}
+```
+
+If the rule engine could not classify the error, `errorTag` will be `"UNCLASSIFIED"` and the attempt is queued for async LLM classification via SQS.
+
+## Useful development commands
+
+| Command | What it does |
+|---|---|
+| `pnpm start:dev` | Starts the NestJS server with hot reload on port 3000 |
+| `pnpm build` | Compiles TypeScript with `nest build` (output in `dist/`) |
+| `pnpm test` | Runs the full Jest unit test suite |
+| `pnpm test:cov` | Runs tests with coverage report (gate ≥75%) |
+| `pnpm prisma studio` | Opens Prisma Studio — a browser GUI for the Postgres database |
+| `docker compose logs -f` | Tails live logs from MongoDB and LocalStack containers |
+
+<Tip>
+  **Seeding demo auth users:** run `pnpm seed:auth` to create the demo teacher, student, and parent identities in Supabase Auth via the Admin REST API. This script is idempotent and guarded by two environment variables — you must set `ALLOW_SEED=1` and `SEED_DEMO_PASSWORD=<your-chosen-password>` before running it. This keeps the local Postgres seed data and Supabase Auth in sync so JWTs issued by Supabase match the `User` rows in your database.
 </Tip>
+
+<Note>
+  **LocalStack and offline AWS flows:** the `docker-compose.yml` provides a local **LocalStack** instance that emulates SQS and S3. This means you can exercise the full attempt telemetry FIFO queue, the LLM classification queue, and the OCR queue without an AWS account or real SQS URLs. To drain the `attempt-reprocess` queue locally (the OCR→attempt loop), run `pnpm consume:reprocess` in a separate terminal alongside `pnpm start:dev`.
+</Note>

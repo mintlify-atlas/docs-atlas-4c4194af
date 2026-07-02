@@ -1,0 +1,311 @@
+---
+title: "Classrooms API: Courses, Enrollment, and Invitations"
+sidebarTitle: "Classrooms"
+description: "Create and manage classrooms, generate invitation codes for students, enroll via code, and list a teacher's or student's courses."
+---
+
+The Classrooms API manages the organizational layer of the platform — teachers create classrooms (courses), generate time-limited invite codes, and students join those courses using the code. Every guide, assignment, and grading workflow is scoped to a course, making classroom management the essential first step for any new class.
+
+---
+
+## POST /classrooms
+
+Create a new classroom owned by the authenticated teacher. The course name can be supplied explicitly or auto-derived from the grade level, letter, and subject (e.g. `"8° básico A · Matemática"`).
+
+**Auth:** JWT (TEACHER)
+
+### Request body
+
+<ParamField body="name" type="string">
+  Display name for the classroom. If omitted, a label is auto-generated from `gradeLevel`, `letter`, and the resolved subject name.
+</ParamField>
+
+<ParamField body="description" type="string">
+  Optional description shown to students.
+</ParamField>
+
+<ParamField body="gradeLevel" type="number">
+  Grade level from **1** to **12**. Grades 1–8 are treated as *básico*; grades 9–12 map to *I–IV Medio*. Defaults to `4` if omitted.
+</ParamField>
+
+<ParamField body="letter" type="string">
+  Section letter (e.g. `"A"`, `"B"`). Combined with `gradeLevel` in the auto-generated name.
+</ParamField>
+
+<ParamField body="subjectCode" type="string">
+  Subject code to look up in the subjects table (e.g. `"MATH"`). Defaults to `"MATH"` if omitted.
+</ParamField>
+
+### Response
+
+Returns the newly created `Course` Prisma record.
+
+<ResponseField name="id" type="string">
+  UUID of the new classroom/course.
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  Display name (explicitly provided or auto-derived).
+</ResponseField>
+
+<ResponseField name="gradeLevel" type="number">
+  The grade level stored on the record.
+</ResponseField>
+
+<ResponseField name="letter" type="string | null">
+  Section letter, if provided.
+</ResponseField>
+
+<ResponseField name="academicYear" type="number">
+  Calendar year the course was created in.
+</ResponseField>
+
+```bash title="Example request"
+curl -X POST https://api.example.com/classrooms \
+  -H "Authorization: Bearer <teacher_jwt>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "gradeLevel": 8,
+    "letter": "A",
+    "subjectCode": "MATH"
+  }'
+```
+
+```json title="Example response"
+{
+  "id": "course_abc123",
+  "name": "8° básico A · Matemática",
+  "gradeLevel": 8,
+  "letter": "A",
+  "academicYear": 2024
+}
+```
+
+<Warning>
+  Both the subject (`subjectCode`) and a school record must already exist in the database (seeded). If either is missing, the endpoint returns `404 Not Found`.
+</Warning>
+
+---
+
+## GET /classrooms/mine
+
+Get all non-archived classrooms where the authenticated teacher has a `courseTeacher` link (ordered by `addedAt` ascending).
+
+**Auth:** JWT (TEACHER)
+
+### Response
+
+Returns an array of `Course` objects. Archived courses (`archivedAt` is not null) are excluded automatically.
+
+<ResponseField name="[].id" type="string">
+  Course UUID.
+</ResponseField>
+
+<ResponseField name="[].name" type="string">
+  Course display name.
+</ResponseField>
+
+<ResponseField name="[].gradeLevel" type="number">
+  Grade level.
+</ResponseField>
+
+<ResponseField name="[].academicYear" type="number">
+  Academic year.
+</ResponseField>
+
+```bash title="Example request"
+curl https://api.example.com/classrooms/mine \
+  -H "Authorization: Bearer <teacher_jwt>"
+```
+
+---
+
+## GET /classrooms/student/mine
+
+Get all courses the authenticated student is actively enrolled in.
+
+**Auth:** JWT (STUDENT)
+
+### Response
+
+Returns an array of `Course` objects for active enrollments. Returns an empty array (`[]`) if the student profile does not exist rather than a `404`.
+
+<ResponseField name="[].id" type="string">
+  Course UUID.
+</ResponseField>
+
+<ResponseField name="[].name" type="string">
+  Course display name.
+</ResponseField>
+
+```bash title="Example request"
+curl https://api.example.com/classrooms/student/mine \
+  -H "Authorization: Bearer <student_jwt>"
+```
+
+<Note>
+  Route order matters: `/classrooms/student/mine` is registered before `/classrooms/:id`, so it is matched first and never interpreted as an `:id` lookup.
+</Note>
+
+---
+
+## GET /classrooms/:id
+
+Fetch a single classroom by its UUID. Accessible to any authenticated user.
+
+**Auth:** JWT
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  UUID of the classroom to retrieve.
+</ParamField>
+
+### Response
+
+Returns the `Course` Prisma record, or `null` if not found.
+
+```bash title="Example request"
+curl https://api.example.com/classrooms/course_abc123 \
+  -H "Authorization: Bearer <jwt>"
+```
+
+---
+
+## POST /classrooms/:id/invite
+
+Generate a new invitation for a classroom. The server creates a `ClassroomInvite` record and returns both the raw code and a fully-qualified join URL built from the `PUBLIC_APP_URL` environment variable.
+
+**Auth:** JWT (TEACHER)
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  UUID of the classroom to invite students into. The authenticated teacher must own this course.
+</ParamField>
+
+### Response
+
+<ResponseField name="code" type="string">
+  Short alphanumeric invite code (stored as `ClassroomInvite.code`).
+</ResponseField>
+
+<ResponseField name="url" type="string">
+  Fully-qualified join URL in the format `{PUBLIC_APP_URL}/join?code={code}`. Share this link directly with students.
+</ResponseField>
+
+```bash title="Example request"
+curl -X POST https://api.example.com/classrooms/course_abc123/invite \
+  -H "Authorization: Bearer <teacher_jwt>"
+```
+
+```json title="Example response"
+{
+  "code": "X7K9QM",
+  "url": "https://app.innova.cl/join?code=X7K9QM"
+}
+```
+
+<Tip>
+  Invite codes may be configured with an `expiresAt` and a `maxUses` cap at the database level. When either limit is reached, `POST /classrooms/join` returns `400 Bad Request` with a descriptive message.
+</Tip>
+
+---
+
+## POST /classrooms/join
+
+Enroll the authenticated student in a classroom using an invitation code. The operation is idempotent — if the student was previously enrolled and later removed, the status is reset to `ACTIVE` via an upsert. The invite `useCount` is incremented atomically in the same transaction.
+
+**Auth:** JWT (STUDENT)
+
+### Request body
+
+<ParamField body="code" type="string" required>
+  The invitation code obtained from the teacher (e.g. `"X7K9QM"`).
+</ParamField>
+
+### Response
+
+Returns the `Course` record of the classroom that was joined.
+
+<ResponseField name="id" type="string">
+  UUID of the classroom the student just joined.
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  Display name of the classroom.
+</ResponseField>
+
+```bash title="Example request"
+curl -X POST https://api.example.com/classrooms/join \
+  -H "Authorization: Bearer <student_jwt>" \
+  -H "Content-Type: application/json" \
+  -d '{"code": "X7K9QM"}'
+```
+
+<Warning>
+  Returns `400 Bad Request` if the code has expired or exceeded its `maxUses` limit. Returns `404 Not Found` if the code does not exist.
+</Warning>
+
+---
+
+## DELETE /classrooms/:id
+
+Soft-delete (archive) a course owned by the authenticated teacher. The course record is not removed from the database — `archivedAt` is set to the current timestamp instead. Archived courses are excluded from `GET /classrooms/mine` automatically.
+
+**Auth:** JWT (TEACHER)
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  UUID of the classroom to archive. The authenticated teacher must be the owner.
+</ParamField>
+
+### Response
+
+Returns **204 No Content** on success (the service returns `{ id }` which is serialized as an empty body by NestJS default settings).
+
+```bash title="Example request"
+curl -X DELETE https://api.example.com/classrooms/course_abc123 \
+  -H "Authorization: Bearer <teacher_jwt>"
+```
+
+---
+
+## Enrollment flow
+
+<Steps>
+  <Step title="Teacher creates a classroom">
+    Call `POST /classrooms` with grade level, letter, and subject. The classroom is immediately active and appears in the teacher's roster.
+
+    ```bash
+    curl -X POST https://api.example.com/classrooms \
+      -H "Authorization: Bearer <teacher_jwt>" \
+      -d '{"gradeLevel": 7, "letter": "B", "subjectCode": "MATH"}'
+    ```
+  </Step>
+  <Step title="Teacher generates an invite link">
+    Call `POST /classrooms/:id/invite` to create an invitation. Copy the returned `url`.
+
+    ```bash
+    curl -X POST https://api.example.com/classrooms/course_abc123/invite \
+      -H "Authorization: Bearer <teacher_jwt>"
+    # → { "code": "X7K9QM", "url": "https://app.innova.cl/join?code=X7K9QM" }
+    ```
+  </Step>
+  <Step title="Teacher shares the invite URL">
+    Send `url` to students via your preferred channel (chat, email, printed QR code, etc.).
+  </Step>
+  <Step title="Students register and join">
+    Each student registers an account (STUDENT role), then calls `POST /classrooms/join` with the code. Existing accounts simply call join directly.
+
+    ```bash
+    curl -X POST https://api.example.com/classrooms/join \
+      -H "Authorization: Bearer <student_jwt>" \
+      -d '{"code": "X7K9QM"}'
+    ```
+  </Step>
+  <Step title="Students appear in the roster">
+    The teacher can verify enrollment by checking `GET /classrooms/:id`. Enrolled students are now eligible to receive guides, assignments, and practice recommendations scoped to this course.
+  </Step>
+</Steps>

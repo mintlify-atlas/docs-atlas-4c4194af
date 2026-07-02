@@ -1,0 +1,430 @@
+---
+title: "Attempts API: Submit and Classify Student Math Errors"
+sidebarTitle: "Attempts"
+description: "POST /attempts submits a student answer for rule-engine classification and BKT mastery update. Includes OCR extract and status polling endpoints."
+---
+
+The Attempts API is the core ingestion endpoint for the Innova platform. `POST /attempts` accepts a student's answer along with intermediate work steps, runs them synchronously through the rule engine, applies a Bayesian Knowledge Tracing (BKT) mastery update for the matched topic, and enqueues a telemetry event to the SQS FIFO stream. When the rule engine cannot classify an error, the attempt is also forwarded to the async LLM classifier — poll `GET /attempts/:id/status` for the final result.
+
+---
+
+## POST /attempts
+
+<Note>
+  Requires a valid JWT in the `Authorization: Bearer` header. Pass an optional
+  `x-trace-id` header to correlate this attempt with your own observability
+  pipeline; a UUID is generated automatically when omitted.
+</Note>
+
+Ingest one student attempt. The rule engine runs synchronously and the response is returned immediately. If `errorTag` is `UNCLASSIFIED` in the response the attempt has also been forwarded to the LLM classifier — use `GET /attempts/:id/status` to poll for the upgraded tag.
+
+**POST** `/attempts`
+
+### Request body
+
+<ParamField body="studentId" type="string" required>
+  The student's profile UUID.
+</ParamField>
+
+<ParamField body="topicCode" type="string" required>
+  Curriculum topic code that the exercise belongs to (e.g. `T-SUB-BORROW`). Used to route the rule engine and to look up the BKT parameters for the mastery update.
+</ParamField>
+
+<ParamField body="exerciseId" type="string">
+  UUID of the `Exercise` record. Optional — ad-hoc scans submitted without a guide context may omit this.
+</ParamField>
+
+<ParamField body="courseId" type="string">
+  UUID of the course. Optional, but required for BKT mastery to be scoped correctly when a student is enrolled in multiple courses.
+</ParamField>
+
+<ParamField body="rawSteps" type="AttemptStepDto[]" required>
+  Ordered array of intermediate work steps the student wrote.
+
+  <Expandable title="AttemptStepDto fields">
+    <ParamField body="expression" type="string" required>
+      LaTeX string for this step (e.g. `53 - 26 = 33`).
+    </ParamField>
+    <ParamField body="isFinal" type="boolean" required>
+      `true` for the last step that contains the student's final answer.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField body="expectedAnswer" type="number" required>
+  The correct numeric answer to the exercise (e.g. `27`). Used by the rule engine to determine correctness.
+</ParamField>
+
+<ParamField body="studentAnswer" type="number" required>
+  The numeric answer the student submitted (e.g. `33`).
+</ParamField>
+
+<ParamField body="minuend" type="number">
+  The minuend operand (e.g. `53`). Optional — improves subtraction-specific rule matching when provided.
+</ParamField>
+
+<ParamField body="subtrahend" type="number">
+  The subtrahend operand (e.g. `26`). Optional — improves subtraction-specific rule matching when provided.
+</ParamField>
+
+### Response `201`
+
+```json
+{
+  "data": {
+    "attemptId": "uuid",
+    "isCorrect": false,
+    "errorTag": "BORROW_OMITTED",
+    "classifierSource": "rule",
+    "pKnown": 0.42
+  }
+}
+```
+
+<ResponseField name="attemptId" type="string">
+  UUID of the newly created attempt record.
+</ResponseField>
+
+<ResponseField name="isCorrect" type="boolean">
+  `true` when the student's answer equals `expectedAnswer`.
+</ResponseField>
+
+<ResponseField name="errorTagCode" type="string">
+  The matched error tag code from the catalog (e.g. `BORROW_OMITTED`, `CORRECT`, or `UNCLASSIFIED`).
+</ResponseField>
+
+<ResponseField name="classifierSource" type="string">
+  `RULE` when the rule engine produced the tag; `LLM` when the attempt was forwarded to the async LLM worker (only returned as `LLM` on UNCLASSIFIED attempts at this stage — the tag will be upgraded after async processing).
+</ResponseField>
+
+<ResponseField name="confidence" type="number">
+  Classifier confidence score between `0` and `1`.
+</ResponseField>
+
+<Warning>
+  When `errorTagCode` is `UNCLASSIFIED`, `classifierSource` will be `LLM` and the attempt status will be `PENDING`. The attempt has been enqueued for async LLM classification. Poll `GET /attempts/:id/status` until `status` is `CLASSIFIED`.
+</Warning>
+
+### Example
+
+```bash
+curl -X POST https://api.innova.app/attempts \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "studentId": "stu_abc123",
+    "topicCode": "T-SUB-BORROW",
+    "exerciseId": "ex_xyz789",
+    "courseId": "crs_def456",
+    "rawSteps": [
+      { "expression": "53 - 26", "isFinal": false },
+      { "expression": "53 - 26 = 33", "isFinal": true }
+    ],
+    "expectedAnswer": 27,
+    "studentAnswer": 33,
+    "minuend": 53,
+    "subtrahend": 26
+  }'
+```
+
+---
+
+## POST /attempts/solve-adhoc
+
+Create a `PENDING` attempt for an ad-hoc scan that has no guide context. Use this when the student scanned an exercise whose expected answer cannot be derived client-side (e.g. symbolic algebra). The attempt is enqueued for the `adhoc_solver` worker, which runs full-mode solution generation and writes the classification back to the attempt row. Poll `GET /attempts/:id/status` for the result.
+
+**POST** `/attempts/solve-adhoc`
+
+### Request body
+
+<ParamField body="studentId" type="string" required>
+  The student's profile UUID.
+</ParamField>
+
+<ParamField body="problemLatex" type="string" required>
+  LaTeX string of the problem statement as extracted from the OCR scan.
+</ParamField>
+
+<ParamField body="studentFinalAnswer" type="string" required>
+  The student's final answer, which may be symbolic (e.g. `x=2`).
+</ParamField>
+
+<ParamField body="studentSteps" type="string[]">
+  Ordered array of LaTeX strings for each intermediate step the student wrote. Optional but improves classification accuracy.
+</ParamField>
+
+<ParamField body="courseId" type="string">
+  Course UUID for mastery context. Optional.
+</ParamField>
+
+<ParamField body="gradeLevel" type="number">
+  Grade level between `1` and `12`. Defaults to `7` when not provided.
+</ParamField>
+
+### Response `201`
+
+```json
+{
+  "attemptId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+}
+```
+
+<ResponseField name="attemptId" type="string">
+  UUID of the created attempt. Use this to poll `GET /attempts/:id/status`.
+</ResponseField>
+
+<Tip>
+  The worker processes ad-hoc attempts asynchronously. Typical turnaround is under 5 seconds. Implement exponential backoff with a cap of 30 seconds when polling.
+</Tip>
+
+---
+
+## POST /attempts/ocr-extract
+
+Extract math steps from a handwritten image using the platform's OCR pipeline. Accepts a `multipart/form-data` upload and returns structured exercise data you can feed directly into `POST /attempts` or `POST /attempts/solve-adhoc`.
+
+**POST** `/attempts/ocr-extract`
+
+### Request
+
+Content-Type: `multipart/form-data`
+
+<ParamField body="image" type="binary" required>
+  The handwritten image file (JPEG or PNG).
+</ParamField>
+
+### Response `201`
+
+```json
+{
+  "exercises": [
+    {
+      "problem": "53 - 26",
+      "rawSteps": [
+        { "expression": "53 - 26 = 33", "isFinal": true }
+      ],
+      "finalAnswer": "33",
+      "topicHint": "T-SUB-BORROW",
+      "confidence": 0.91
+    }
+  ]
+}
+```
+
+<ResponseField name="exercises" type="OcrExtractExercise[]">
+  Array of extracted exercises. A single image may contain more than one exercise.
+
+  <Expandable title="OcrExtractExercise fields">
+    <ResponseField name="problem" type="string">
+      The problem statement as extracted by OCR.
+    </ResponseField>
+    <ResponseField name="rawSteps" type="AttemptStepDto[]">
+      Array of intermediate steps extracted from the student's work.
+    </ResponseField>
+    <ResponseField name="finalAnswer" type="string">
+      The final answer the student wrote.
+    </ResponseField>
+    <ResponseField name="topicHint" type="string | null">
+      A suggested topic code inferred from the problem structure. Not guaranteed — validate before using.
+    </ResponseField>
+    <ResponseField name="confidence" type="number">
+      Overall OCR confidence score between `0` and `1`.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST https://api.innova.app/attempts/ocr-extract \
+  -H "Authorization: Bearer <token>" \
+  -F "image=@/path/to/student_work.jpg"
+```
+
+---
+
+## GET /attempts/:id/status
+
+Poll the live classification status of an attempt. Intended for use after `POST /attempts` when the response contains `errorTagCode: "UNCLASSIFIED"`, or after `POST /attempts/solve-adhoc` while the adhoc worker processes the problem.
+
+**GET** `/attempts/:id/status`
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  The attempt UUID returned by the submit endpoint.
+</ParamField>
+
+### Response `200`
+
+```json
+{
+  "attemptId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "status": "CLASSIFIED",
+  "isCorrect": false,
+  "errorTagCode": "SUB_BORROW_NO_REGROUP",
+  "errorTagName": "Resta sin reagrupar",
+  "classifierSource": "LLM",
+  "confidence": 0.87
+}
+```
+
+<ResponseField name="attemptId" type="string">
+  The attempt UUID.
+</ResponseField>
+
+<ResponseField name="status" type="string">
+  `PENDING` while the async worker is processing; `CLASSIFIED` once a final error tag has been written.
+</ResponseField>
+
+<ResponseField name="isCorrect" type="boolean">
+  Whether the student's answer was correct.
+</ResponseField>
+
+<ResponseField name="errorTagCode" type="string | null">
+  The final classified error tag code. `null` while still `PENDING`.
+</ResponseField>
+
+<ResponseField name="errorTagName" type="string | null">
+  Human-readable error tag name. `null` while still `PENDING`.
+</ResponseField>
+
+<ResponseField name="classifierSource" type="string">
+  `RULE` or `LLM` — which classifier produced the final tag.
+</ResponseField>
+
+<ResponseField name="confidence" type="number | null">
+  Confidence score. `null` while `PENDING`.
+</ResponseField>
+
+---
+
+## GET /attempts/:id/detail
+
+Full attempt detail including all work steps and presigned photo URLs. Use this for the student drilldown view or to render the lightbox of scanned work.
+
+**GET** `/attempts/:id/detail`
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  The attempt UUID.
+</ParamField>
+
+### Response `200`
+
+<ResponseField name="attemptId" type="string">
+  The attempt UUID.
+</ResponseField>
+
+<ResponseField name="status" type="string">
+  `PENDING` or `CLASSIFIED`.
+</ResponseField>
+
+<ResponseField name="isCorrect" type="boolean">
+  Whether the attempt was correct.
+</ResponseField>
+
+<ResponseField name="errorTagCode" type="string | null">
+  Classified error tag code.
+</ResponseField>
+
+<ResponseField name="errorTagName" type="string | null">
+  Classified error tag display name.
+</ResponseField>
+
+<ResponseField name="classifierSource" type="string">
+  `RULE` or `LLM`.
+</ResponseField>
+
+<ResponseField name="confidence" type="number | null">
+  Classifier confidence.
+</ResponseField>
+
+<ResponseField name="steps" type="AttemptStepView[]">
+  Ordered array of the student's work steps.
+
+  <Expandable title="AttemptStepView fields">
+    <ResponseField name="stepIndex" type="number">
+      Zero-based position in the step sequence.
+    </ResponseField>
+    <ResponseField name="contentLatex" type="string">
+      LaTeX content of this step.
+    </ResponseField>
+    <ResponseField name="isCorrect" type="boolean | null">
+      `true`/`false` for the final step; `null` for intermediate steps.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="submission" type="object | null">
+  Present when the attempt originated from a guide submission scan.
+
+  <Expandable title="Submission fields">
+    <ResponseField name="photoUrls" type="string[]">
+      Presigned S3 GET URLs for the submission photos (TTL: 1 hour).
+    </ResponseField>
+    <ResponseField name="transcriptionLatex" type="string | null">
+      The full OCR transcription in LaTeX.
+    </ResponseField>
+    <ResponseField name="transcriptionJson" type="object | null">
+      Raw structured transcription output from the OCR pipeline.
+    </ResponseField>
+    <ResponseField name="transcriptionConfidence" type="number | null">
+      Overall OCR confidence for this submission.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+---
+
+## POST /attempts/:id/report
+
+Field-report the correct error tag for an attempt (teacher feedback loop, v8 C4). Submitting a report does **not** overwrite the original classification — it creates a separate `AttemptErrorReport` record used to improve the classifier. Students and teachers may both call this endpoint.
+
+**POST** `/attempts/:id/report`
+
+### Path parameters
+
+<ParamField path="id" type="string" required>
+  The attempt UUID.
+</ParamField>
+
+### Request body
+
+<ParamField body="errorTagCode" type="string" required>
+  The correct error tag code from the catalog (e.g. `SUB_BORROW_NO_REGROUP`). Must match an existing error tag.
+</ParamField>
+
+<ParamField body="comment" type="string">
+  Optional free-text note from the reporter (max 500 characters).
+</ParamField>
+
+### Response `201`
+
+```json
+{
+  "attemptId": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "reported": true
+}
+```
+
+<ResponseField name="attemptId" type="string">
+  The attempt UUID.
+</ResponseField>
+
+<ResponseField name="reported" type="boolean">
+  Always `true` on success.
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST https://api.innova.app/attempts/a1b2c3d4-e5f6-7890-abcd-ef1234567890/report \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "errorTagCode": "SUB_BORROW_NO_REGROUP",
+    "comment": "Student skipped regrouping entirely, not a simple omission."
+  }'
+```

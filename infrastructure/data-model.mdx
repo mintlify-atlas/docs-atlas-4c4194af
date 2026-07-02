@@ -1,5 +1,5 @@
 ---
-title: "Innova Data Model: Postgres, MongoDB, and S3"
+title: "Innova Backend Data Model: Postgres, MongoDB, and S3"
 sidebarTitle: "Data Model"
 description: "Complete data model reference covering the Prisma v9 Postgres schema, MongoDB telemetry collections, and S3 bucket layout for the Innova platform."
 ---
@@ -276,7 +276,7 @@ export class LLMClassificationJob {
   status!: string;
 
   @Prop({ type: RequestMetaSchema })
-  request_meta?: RequestMeta;   // cached_tokens, input_tokens, output_tokens, cache_hit
+  request_meta?: RequestMeta;   // cached_tokens, input_tokens, output_tokens, tool_choice, cache_hit
 
   @Prop({ type: ResponseMetaSchema })
   response_meta?: ResponseMeta; // classifications[], raw_response_id

@@ -1,7 +1,7 @@
 ---
-title: "Innova API Reference Overview and Conventions"
+title: "Innova Backend Serverless REST API Reference Overview"
 sidebarTitle: "Overview"
-description: "Base URL, response envelope, HTTP status codes, error format, pagination, and trace ID conventions for the Innova Backend Serverless REST API."
+description: "Base URL, response envelope, HTTP status codes, error format, and trace ID conventions for the Innova Backend Serverless REST API."
 ---
 
 All Innova endpoints are REST + JSON. The API is deployed serverlessly on AWS Lambda and fronted by API Gateway at **https://api.superprofes.app**. Every request and response body is `application/json`. The full interactive OpenAPI specification is available at `/docs` on the running server.
@@ -20,7 +20,7 @@ All Innova endpoints are REST + JSON. The API is deployed serverlessly on AWS La
 
 ## Response Envelope
 
-Every successful response is wrapped in a standard envelope by the `ResponseInterceptor`. The `data` field contains the controller's return value; the `meta` block carries the trace ID and an ISO 8601 timestamp for observability and debugging.
+Every successful response is wrapped in a standard envelope by the `ResponseInterceptor`. The `data` field contains the controller's return value; `timestamp`, `path`, and `traceId` are top-level envelope fields for observability and debugging. The `statusCode` field is always `200` for success responses — use the HTTP response status line for non-200 codes.
 
 ```json
 {
@@ -72,7 +72,7 @@ Errors are handled by `AllExceptionsFilter`, which catches `HttpException`, `Dom
 |-------|------|-------------|
 | `statusCode` | `number` | HTTP status code mirrored in the body |
 | `timestamp` | `string` | ISO 8601 UTC timestamp of when the error occurred |
-| `path` | `string` | Request URL path |
+| `path` | `string` | Request URL (may include query string) |
 | `traceId` | `string \| null` | Trace ID for log correlation; matches the `x-trace-id` response header |
 | `code` | `string` | Machine-readable error code (e.g. `P2002` for Prisma unique constraint, `RESOURCE_NOT_FOUND` for domain errors) |
 | `message` | `string` | Human-readable description, safe to surface in developer tooling |

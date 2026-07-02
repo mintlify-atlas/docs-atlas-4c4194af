@@ -12,7 +12,7 @@ The system is divided into three tiers that communicate through well-defined int
 
 **Client apps (`innova-clients` monorepo).** Three web/mobile surfaces built by the front-end team — a teacher/student/parent web app (Next.js), a mobile practice and parent app (Expo), and a public landing page (Astro). All three talk exclusively to `api.superprofes.app`; none call AI providers or databases directly.
 
-**API layer.** AWS API Gateway receives every HTTP request and routes it to the `api` Lambda function. Before any controller code runs, the **Supabase JWT guard** validates the RS256 token against Supabase's JWKS endpoint, extracts the `role` claim, and enforces `RolesGuard` on protected routes. Only `GET /health` is public.
+**API layer.** AWS API Gateway receives every HTTP request and routes it to the `api` Lambda function. Before any controller code runs, the **Supabase JWT guard** validates the RS256 token against Supabase's JWKS endpoint, extracts the `role` claim, and enforces `RolesGuard` on protected routes. Routes decorated with `@Public()` — `GET /` and all `POST /auth/*` endpoints (register, login, refresh, forgot-password, confirm-forgot-password) — bypass the guard.
 
 **Serverless backend.** One NestJS application (`src/`) deployed as six Lambda functions via the Serverless Framework. The `api` function handles all HTTP traffic. The remaining five functions are background workers triggered by SQS events, S3 events, and a cron schedule. Together they own the SQS queues and S3 buckets that `innova-ai-engine` consumes — this ownership constraint determines the deploy order.
 
@@ -22,7 +22,7 @@ The following sequence describes what happens when a student submits a digital m
 
 <Steps>
   <Step title="Client sends POST /attempts to API Gateway">
-    The client app (web or mobile) sends a JSON payload containing `studentId`, `exerciseId`, a `steps` array of intermediate work, `finalAnswer`, and `isCorrect` to `https://api.superprofes.app/attempts`.
+    The client app (web or mobile) sends a JSON payload containing `studentId`, `topicCode`, `rawSteps` (an array of `{expression, isFinal}` objects), `expectedAnswer`, and `studentAnswer` to `https://api.superprofes.app/attempts`. The optional `exerciseId` and `courseId` fields may also be included.
   </Step>
 
   <Step title="Supabase JWT guard validates the RS256 token">
@@ -30,7 +30,7 @@ The following sequence describes what happens when a student submits a digital m
   </Step>
 
   <Step title="AttemptsController calls the Rule Engine">
-    `AttemptsController.create()` deserialises the request body through `CreateAttemptDto` (class-validator + class-transformer with `whitelist: true`), then calls `RuleEngineService.classify(steps, exercise)`. The factory maps `exercise.topic.code` to the correct `RuleStrategy` implementation and runs synchronous pattern matching in under 5 ms.
+    `AttemptsController.create()` deserialises the request body through `CreateAttemptDto` (class-validator + class-transformer with `whitelist: true, forbidNonWhitelisted: true`), then calls the Rule Engine service. The factory maps `topicCode` to the correct `RuleStrategy` implementation and runs synchronous pattern matching in under 5 ms.
   </Step>
 
   <Step title="Classified path — BKT update, Postgres upsert, telemetry FIFO">
@@ -52,11 +52,11 @@ The `serverless.yml` defines six Lambda functions. All run on `nodejs20.x` with 
 | Function | Handler | Trigger | Purpose |
 |---|---|---|---|
 | `api` | `src/lambda.handler` | HTTP (API Gateway) | All REST endpoints — handles every route in the NestJS app via `@vendia/serverless-express` |
-| `telemetryWorker` | `infrastructure/workers/telemetry-persister` | SQS FIFO batch (`attempt-stream.fifo`) | Persists raw attempt telemetry events to MongoDB Atlas and archives a copy to S3 |
-| `llmClassifierWorker` | `infrastructure/workers/llm-classifier` | SQS Standard (`llm-classify-queue`) | Forwards `UNCLASSIFIED` attempt IDs to `innova-ai-engine` via Anthropic Claude; writes the resolved `errorTag` back to Postgres |
-| `ocrWorker` | `infrastructure/workers/ocr-worker` | S3 `ObjectCreated` on submissions bucket | Transcribes handwritten math photos uploaded by students; sends transcription to Gemini; publishes result to `attempt-reprocess-queue` |
-| `alertGenerator` | `infrastructure/workers/alert-generator` | EventBridge cron (hourly) | Queries `StudentTopicMastery` for students whose `pKnown` has dropped or stagnated; upserts `TeacherAlert` rows |
-| `attemptReprocessWorker` | `infrastructure/workers/attempt-reprocess` | SQS Standard (`attempt-reprocess-queue`) | Converts OCR-transcribed step arrays back into `POST /attempts`-equivalent payloads and routes them through the rule engine |
+| `telemetryWorker` | `src/infrastructure/workers/telemetry-persister.handler` | SQS FIFO batch (`attempt-stream.fifo`) | Persists raw attempt telemetry events to MongoDB Atlas and archives a copy to S3 |
+| `llmClassifierWorker` | `src/infrastructure/workers/llm-classifier.handler` | SQS Standard (`llm-classify-queue`) | Forwards `UNCLASSIFIED` attempt IDs to `innova-ai-engine` via Anthropic Claude; writes the resolved `errorTag` back to Postgres |
+| `ocrWorker` | `src/infrastructure/workers/ocr-worker.handler` | S3 `ObjectCreated` on `ocr-uploads` bucket | Transcribes handwritten math photos; sends transcription to Gemini; publishes result to `attempt-reprocess-queue` |
+| `alertGenerator` | `src/infrastructure/workers/alert-generator.handler` | EventBridge cron (hourly) | Queries `StudentTopicMastery` for students whose `pKnown` has dropped or stagnated; upserts `TeacherAlert` rows |
+| `attemptReprocessWorker` | `src/infrastructure/workers/attempt-reprocess.handler` | SQS Standard (`attempt-reprocess-queue`) | Converts OCR-transcribed step arrays back into `POST /attempts`-equivalent payloads and routes them through the rule engine |
 
 <Info>
   The `api` Lambda caches the NestJS application instance in a module-level variable (`cachedServer`) across warm invocations. Cold starts re-run `bootstrap()` and recreate the Prisma and Mongoose connections. If bootstrap fails, subsequent invocations return a structured `500` rather than crashing silently.
@@ -70,7 +70,7 @@ The system uses three storage technologies with distinct responsibilities:
 
 **MongoDB Atlas (raw telemetry).** Schema-less, high-volume storage for attempt events (keystrokes, intermediate steps, replay data) and AI job audit records (raw LLM request/response pairs, cost tracking per operation). Written exclusively by the `telemetryWorker` Lambda; read by analytics and debugging tooling. Uses Mongoose via `@nestjs/mongoose`.
 
-**AWS S3.** Object storage for binary assets — teacher worksheet PDFs (`S3_GUIDES_BUCKET`) and student submission photos (`S3_SUBMISSIONS_BUCKET`). Photos use random UUID filenames and are purged by an S3 lifecycle policy. Presigned PUT URLs (TTL from `GUIDES_PRESIGNED_PUT_TTL`, default 600 s) are issued by `POST /guides` so clients upload directly to S3 without proxying through Lambda.
+**AWS S3.** Object storage for three categories of binary assets: teacher worksheet PDFs (`S3_GUIDES_BUCKET`), student submission photos (`S3_SUBMISSIONS_BUCKET`), and handwritten OCR upload images (`{service}-{stage}-ocr-uploads` — managed bucket, no env var override). Submission photos use random UUID filenames and are purged by an S3 lifecycle policy (30-day expiry). Presigned PUT URLs (TTL from `GUIDES_PRESIGNED_PUT_TTL`, default 600 s) are issued by `POST /guides` so clients upload directly to S3 without proxying through Lambda.
 
 ## innova-ai-engine integration
 

@@ -1,5 +1,5 @@
 ---
-title: "Authenticate with Innova Backend Serverless"
+title: "Innova Backend Serverless API: Authentication Guide"
 sidebarTitle: "Authentication"
 description: "How to register, log in, and pass JWT tokens to every Innova API request. Covers Supabase RS256 JWKS validation and role-based access control."
 ---
@@ -147,7 +147,10 @@ curl -X POST https://api.superprofes.app/auth/refresh \
       "supabaseUid": null,
       "tokenVersion": 0
     }
-  }
+  },
+  "timestamp": "2024-01-15T10:30:00.000Z",
+  "path": "/auth/refresh",
+  "traceId": "abc-123-def-456"
 }
 ```
 
@@ -174,7 +177,10 @@ Password reset is a two-step flow: first request a reset code, then confirm with
       "statusCode": 200,
       "data": {
         "message": "A password reset link has been sent to your email. Check your inbox and spam folder."
-      }
+      },
+      "timestamp": "2024-01-15T10:30:00.000Z",
+      "path": "/auth/forgot-password",
+      "traceId": "abc-123-def-456"
     }
     ```
   </Step>
@@ -204,7 +210,10 @@ Password reset is a two-step flow: first request a reset code, then confirm with
       "statusCode": 200,
       "data": {
         "message": "Password updated successfully"
-      }
+      },
+      "timestamp": "2024-01-15T10:30:00.000Z",
+      "path": "/auth/confirm-forgot-password",
+      "traceId": "abc-123-def-456"
     }
     ```
   </Step>
@@ -228,7 +237,10 @@ curl https://api.superprofes.app/auth/me \
     "name": "teacher",
     "role": "teacher",
     "profileId": "f1e2d3c4-b5a6-7890-abcd-ef0987654321"
-  }
+  },
+  "timestamp": "2024-01-15T10:30:00.000Z",
+  "path": "/auth/me",
+  "traceId": "abc-123-def-456"
 }
 ```
 
@@ -266,7 +278,10 @@ curl -X POST https://api.superprofes.app/auth/logout \
   "statusCode": 200,
   "data": {
     "message": "Session revoked successfully"
-  }
+  },
+  "timestamp": "2024-01-15T10:30:00.000Z",
+  "path": "/auth/logout",
+  "traceId": "abc-123-def-456"
 }
 ```
 

@@ -1,10 +1,10 @@
 ---
-title: "SQS Queues and Message Schemas in Innova Backend"
+title: "SQS Queues and Message Schemas in Innova Serverless"
 sidebarTitle: "SQS Queues"
-description: "All nine SQS queues provisioned by Innova Backend Serverless: FIFO vs Standard, retention periods, visibility timeouts, DLQ configuration, and message schemas."
+description: "All eight SQS queues provisioned by Innova Backend Serverless: FIFO vs Standard, visibility timeouts, DLQ configuration, and typed message schemas."
 ---
 
-Innova Backend Serverless owns and provisions **nine SQS queues** (plus five DLQs) via CloudFormation resources in `serverless.yml`. This backend stack is the source of truth for all queue infrastructure — the `innova-ai-engine` service consumes several of these queues but never creates them. Queue URLs are injected into every Lambda function's environment at deploy time via `Ref` and `Fn::GetAtt` CloudFormation intrinsics, ensuring zero hard-coded ARNs or URLs in code.
+Innova Backend Serverless owns and provisions **eight SQS queues** (plus six DLQs) via CloudFormation resources in `serverless.yml`. This backend stack is the source of truth for all queue infrastructure — the `innova-ai-engine` service consumes several of these queues but never creates them. Queue URLs are injected into every Lambda function's environment at deploy time via `Ref` and `Fn::GetAtt` CloudFormation intrinsics, ensuring zero hard-coded ARNs or URLs in code.
 
 ## Queue Overview
 

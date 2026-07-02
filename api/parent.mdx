@@ -1,5 +1,5 @@
 ---
-title: "Parent API: Child Mastery Summaries (COPPA-Safe)"
+title: "Parent API: View Child Mastery Summaries (COPPA-Safe)"
 sidebarTitle: "Parent"
 description: "Parent-role endpoints for listing linked children and viewing their mastery bands, recent guides, and soft alerts — no raw PII or detailed attempt data."
 ---
@@ -93,44 +93,42 @@ curl https://api.example.com/parent/children/student-uuid-here \
 
 ```json
 {
-  "data": {
-    "student": {
-      "id": "student-uuid",
-      "displayName": "Sofía"
+  "student": {
+    "id": "student-uuid",
+    "displayName": "Sofía"
+  },
+  "units": [
+    {
+      "unitId": "unit-uuid-1",
+      "code": "subtraction_borrow",
+      "name": "Resta con préstamo",
+      "band": "high"
     },
-    "units": [
-      {
-        "unitId": "unit-uuid-1",
-        "code": "subtraction_borrow",
-        "name": "Resta con préstamo",
-        "band": "high"
-      },
-      {
-        "unitId": "unit-uuid-2",
-        "code": "fractions_basic",
-        "name": "Fracciones básicas",
-        "band": "mid"
-      }
-    ],
-    "recentGuides": [
-      {
-        "id": "guide-uuid",
-        "title": "Taller 3",
-        "status": "PUBLISHED",
-        "dueAt": "2024-01-20T23:59:00.000Z",
-        "gradedQuestions": 8,
-        "totalQuestions": 10
-      }
-    ],
-    "softAlerts": [
-      {
-        "id": "alert-uuid",
-        "severity": "MED",
-        "alertType": "STUCK_STUDENT",
-        "createdAt": "2024-01-15T10:00:00.000Z"
-      }
-    ]
-  }
+    {
+      "unitId": "unit-uuid-2",
+      "code": "fractions_basic",
+      "name": "Fracciones básicas",
+      "band": "mid"
+    }
+  ],
+  "recentGuides": [
+    {
+      "id": "guide-uuid",
+      "title": "Taller 3",
+      "status": "PUBLISHED",
+      "dueAt": "2024-01-20T23:59:00.000Z",
+      "gradedQuestions": 8,
+      "totalQuestions": 10
+    }
+  ],
+  "alerts": [
+    {
+      "id": "alert-uuid",
+      "severity": "MED",
+      "alertType": "STUCK_STUDENT",
+      "createdAt": "2024-01-15T10:00:00.000Z"
+    }
+  ]
 }
 ```
 
@@ -153,7 +151,7 @@ curl https://api.example.com/parent/children/student-uuid-here \
   - `gradedQuestions` (number): number of APPROVED questions with at least one GRADED submission
   - `totalQuestions` (number): total APPROVED questions in the guide
 </ResponseField>
-<ResponseField name="softAlerts" type="array">
+<ResponseField name="alerts" type="array">
   Up to 5 most recent unresolved alerts for the student. Each entry contains:
   - `id` (string): alert UUID
   - `severity` (string): `LOW`, `MED`, or `HIGH`

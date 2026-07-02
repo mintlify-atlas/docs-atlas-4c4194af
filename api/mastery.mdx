@@ -1,7 +1,7 @@
 ---
 title: "Mastery API: BKT State and Heatmaps per Student"
 sidebarTitle: "Mastery"
-description: "GET endpoints for per-student BKT mastery state, course-level heatmaps, and IRT-based next-exercise recommendations."
+description: "GET endpoints for per-student BKT mastery state, course-level heatmaps, classroom aliases, and IRT-based next-exercise recommendations."
 ---
 
 The Mastery API exposes the Bayesian Knowledge Tracing (BKT) state for each student across every curriculum topic they have attempted. Use these endpoints to build mastery dashboards, Student × Unit heatmaps, per-student drilldowns, and adaptive exercise recommendations driven by IRT Fisher information. All mastery records are updated automatically by `POST /attempts` — this API is read-only.
@@ -10,7 +10,7 @@ The Mastery API exposes the Bayesian Knowledge Tracing (BKT) state for each stud
 
 ## GET /mastery/:studentId
 
-Retrieve per-topic BKT mastery state for a single student across all topics they have ever attempted — regardless of course. Each record includes the current `pKnown` probability and a raw attempt count.
+Retrieve per-topic BKT mastery state for a single student across all topics they have ever attempted — regardless of course. Each record includes the current `pKnown` probability and the topic code and name.
 
 **GET** `/mastery/:studentId`
 
@@ -26,21 +26,21 @@ Retrieve per-topic BKT mastery state for a single student across all topics they
 
 ### Response `200`
 
+Returns an array of `MasteryState` objects — one per topic the student has attempted.
+
 ```json
-{
-  "data": [
-    {
-      "topicCode": "subtraction_borrow",
-      "topicName": "Resta con préstamo",
-      "pKnown": 0.68,
-      "attemptsCount": 14
-    }
-  ]
-}
+[
+  {
+    "studentId": "stu_abc123",
+    "topicCode": "T-SUB-BORROW",
+    "topicName": "Resta con préstamo",
+    "pKnown": 0.68
+  }
+]
 ```
 
 <ResponseField name="studentId" type="string">
-  The student UUID echoed back.
+  The student UUID.
 </ResponseField>
 
 <ResponseField name="topicCode" type="string">
@@ -53,10 +53,6 @@ Retrieve per-topic BKT mastery state for a single student across all topics they
 
 <ResponseField name="pKnown" type="number">
   Current BKT probability of mastery — a value between `0` and `1`. Values above `0.95` are conventionally considered mastered.
-</ResponseField>
-
-<ResponseField name="attemptsCount" type="number">
-  Total number of attempts that have contributed to this mastery record.
 </ResponseField>
 
 ### Example
@@ -216,6 +212,31 @@ curl https://api.innova.app/mastery/course/crs_def456/heatmap \
 <Tip>
   Render `pKnown` values with a diverging colour scale: red at `0.0`, yellow at `0.5` (the BKT prior is `0.3`), green at `1.0`. Values below `0.4` reliably indicate a struggling student for that unit.
 </Tip>
+
+---
+
+## GET /mastery/classroom/:classroomId
+
+Alias for `GET /mastery/course/:courseId` — accepts a classroom ID in place of a course ID. The two identifiers are interchangeable; this route exists for legacy client compatibility.
+
+**GET** `/mastery/classroom/:classroomId`
+
+### Path parameters
+
+<ParamField path="classroomId" type="string" required>
+  UUID of the classroom (course).
+</ParamField>
+
+### Response `200`
+
+Identical shape to `GET /mastery/course/:courseId`. See that endpoint for full field documentation.
+
+### Example
+
+```bash
+curl https://api.innova.app/mastery/classroom/crs_def456 \
+  -H "Authorization: Bearer <token>"
+```
 
 ---
 

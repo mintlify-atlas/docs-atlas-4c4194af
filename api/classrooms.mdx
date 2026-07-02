@@ -1,7 +1,7 @@
 ---
 title: "Classrooms API: Courses, Enrollment, and Invitations"
 sidebarTitle: "Classrooms"
-description: "Create and manage classrooms, generate invitation codes for students, enroll via code, and list a teacher's or student's courses."
+description: "Create and manage classrooms, generate invitation codes for students, enroll via code, and list a teacher's or student's active courses."
 ---
 
 The Classrooms API manages the organizational layer of the platform — teachers create classrooms (courses), generate time-limited invite codes, and students join those courses using the code. Every guide, assignment, and grading workflow is scoped to a course, making classroom management the essential first step for any new class.
@@ -263,11 +263,17 @@ Soft-delete (archive) a course owned by the authenticated teacher. The course re
 
 ### Response
 
-Returns **204 No Content** on success (the service returns `{ id }` which is serialized as an empty body by NestJS default settings).
+Returns **200 OK** with `{ "id": "<courseId>" }` on success. The course is not deleted from the database — `archivedAt` is set to the current timestamp, and the course is excluded from future `GET /classrooms/mine` responses.
 
 ```bash title="Example request"
 curl -X DELETE https://api.example.com/classrooms/course_abc123 \
   -H "Authorization: Bearer <teacher_jwt>"
+```
+
+```json title="Example response"
+{
+  "id": "course_abc123"
+}
 ```
 
 ---

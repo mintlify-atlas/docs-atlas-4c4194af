@@ -1,7 +1,7 @@
 ---
-title: "Local Development Setup for Innova Backend"
+title: "Local Development Setup for Innova Serverless APIs"
 sidebarTitle: "Local Setup"
-description: "Step-by-step instructions to run Innova Backend Serverless locally with MongoDB, LocalStack SQS/S3, and a Supabase project."
+description: "Step-by-step instructions to run Innova Backend Serverless locally with MongoDB, LocalStack SQS/S3, and a Supabase project for auth and Postgres."
 ---
 
 This guide walks you through spinning up the full Innova Backend Serverless stack on your local machine. The local environment mirrors production as closely as possible: NestJS runs in watch mode, MongoDB and LocalStack (SQS + S3 emulation) run in Docker, and Prisma manages schema migrations against a Supabase-hosted or local Postgres database.
@@ -132,11 +132,17 @@ This script (`scripts/local-reprocess-consumer.ts`) polls the LocalStack SQS que
 | Command | Description |
 |---|---|
 | `pnpm start:dev` | Start the NestJS server with hot-reload (TypeScript watch mode) |
+| `pnpm start:prod` | Start the compiled server from `dist/main` (production binary) |
 | `pnpm build` | Compile the project with `nest build` for production bundling |
+| `pnpm lint` | Run ESLint with auto-fix across all source and test files |
+| `pnpm format` | Run Prettier across all `src/**/*.ts` and `test/**/*.ts` files |
 | `pnpm test` | Run all Jest unit tests |
+| `pnpm test:watch` | Run Jest in interactive watch mode |
 | `pnpm test:cov` | Run tests and generate a coverage report (CI gate: ≥ 75%) |
 | `pnpm test:e2e` | Run end-to-end tests (requires a test database; see `test/jest-e2e.json`) |
 | `pnpm prisma studio` | Open the Prisma database GUI in your browser |
 | `pnpm prisma migrate dev --name <name>` | Create and apply a new named Prisma migration |
+| `pnpm consume:reprocess` | Run the local SQS consumer for the attempt-reprocess queue |
+| `pnpm seed:auth` | Seed Supabase Auth demo users (requires `ALLOW_SEED=1` and `SEED_DEMO_PASSWORD`) |
 | `docker compose logs -f` | Stream live logs from the MongoDB and LocalStack containers |
 | `docker compose down -v` | Stop all containers and delete named volumes (wipes local data) |

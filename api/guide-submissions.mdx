@@ -1,5 +1,5 @@
 ---
-title: "Student Guide Submissions API: Upload and Grade Photos"
+title: "Guide Submissions API: Upload Photos and Poll Grades"
 sidebarTitle: "Guide Submissions"
 description: "Student-facing endpoints for browsing guides, uploading handwritten answer photos, and polling grading status. All routes require the STUDENT role."
 ---
@@ -86,6 +86,7 @@ Returns the quiz view of a guide — question prompts and figure attachments are
     <ResponseField name="sequence" type="number">1-based position in the guide.</ResponseField>
     <ResponseField name="label" type="string">Short label (e.g. `"1a"`).</ResponseField>
     <ResponseField name="statementLatex" type="string | null">Question statement in LaTeX.</ResponseField>
+    <ResponseField name="statementJson" type="object | null">Question statement as a structured JSON object (rich-text editor format), or `null`.</ResponseField>
     <ResponseField name="figureKeys" type="string[]">S3 keys for any attached figures.</ResponseField>
     <ResponseField name="points" type="number">Points this question is worth.</ResponseField>
     <ResponseField name="submissions" type="array">Student's own attempts, newest first.</ResponseField>

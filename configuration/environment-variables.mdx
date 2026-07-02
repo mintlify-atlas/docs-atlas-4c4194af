@@ -1,7 +1,7 @@
 ---
-title: "Environment Variables Reference for Innova Backend"
+title: "Innova Backend Serverless Environment Variables Ref"
 sidebarTitle: "Environment Variables"
-description: "Complete reference for all environment variables used by Innova Backend Serverless, organized by category with required/optional annotations."
+description: "Complete reference for all environment variables used by Innova Backend Serverless, organized by category with required and optional annotations."
 ---
 
 All configuration is loaded at application boot via `@nestjs/config` and validated before the NestJS module graph is assembled — a missing required variable causes a hard startup failure rather than a silent runtime error. Never commit a `.env` file to source control. Use `.env.example` as your template: copy it to `.env`, fill in the values for your environment, and keep secrets out of version control.
@@ -72,6 +72,14 @@ All configuration is loaded at application boot via `@nestjs/config` and validat
   URL of the submission-grading queue (v9 guides pipeline). Required in production; triggers the submission grader worker in `innova-ai-engine`.
 </ParamField>
 
+<ParamField path="SQS_ADHOC_SOLVE_URL" type="string">
+  URL of the ad-hoc solve queue (v9 guides pipeline). Required in production for on-demand single-question solve requests. The consumer lives in `innova-ai-engine`.
+</ParamField>
+
+<ParamField path="EXERCISE_GENERATE_QUEUE_URL" type="string">
+  URL of the exercise-generation queue. Required in production; triggers the `innova-ai-engine` worker that generates new exercises on demand when a teacher requests LLM-authored items.
+</ParamField>
+
 <ParamField path="S3_GUIDES_BUCKET" type="string">
   Name of the S3 bucket that stores teacher worksheet PDFs. Required in production. Example: `innova-backend-serverless-prod-guides`.
 </ParamField>
@@ -127,6 +135,10 @@ All configuration is loaded at application boot via `@nestjs/config` and validat
 
 <ParamField path="PUBLIC_API_URL" type="string">
   Public URL of this API. Used in self-referencing links and email templates. Production value: `https://api.superprofes.app`.
+</ParamField>
+
+<ParamField path="PUBLIC_PRACTICE_URL" type="string">
+  Public URL of the student practice application. Used in email links and redirects. Production value: `https://practica.superprofes.app`. Corresponds to the `PUBLIC_PRACTICE_URL` key injected into Lambda by `serverless.yml`.
 </ParamField>
 
 <ParamField path="CORS_ORIGINS" type="string">

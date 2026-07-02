@@ -1,7 +1,7 @@
 ---
 title: "Adaptive Practice with IRT 2PL and Fisher Information"
 sidebarTitle: "IRT Practice"
-description: "How the IRT 2PL item response model and Fisher information maximization drive the adaptive exercise recommendation engine."
+description: "How Innova uses the IRT 2PL item response model and Fisher information to select the most diagnostic exercise for each student's current ability level."
 ---
 
 The practice recommender selects the next exercise that maximises diagnostic value for each student's current ability level, using **Item Response Theory 2-Parameter Logistic (2PL)** and **Fisher information**. Rather than cycling through exercises in a fixed order, the engine finds the single item that is most informative given what BKT already knows about the student — the exercise that is neither too easy nor too hard, sitting right at the boundary of the student's competence.
@@ -97,11 +97,6 @@ A student with no mastery record for a topic defaults to `pKnown = 0.30` (the BK
 
     Finds the student's weakest topic (lowest `pKnown`) within the course, converts to θ, and returns the best-fit exercise — excluding exercises the student answered correctly in the past 7 days.
   </Card>
-  <Card title="Assign recommended exercise" icon="plus">
-    `POST /assignments/recommend?studentId=...&topicId=...`
-
-    Creates an `Assignment` record pre-populated with the IRT-selected exercise for the given topic. Suitable for automated homework assignment.
-  </Card>
   <Card title="Manual assignment" icon="list-check">
     `POST /practice/assign` with body `{ studentId, itemIds, dueAt }`
 
@@ -121,12 +116,12 @@ On the next `recommendNext` call, the updated parameters are used automatically.
 
 ## Assignment Creation
 
-Teachers can create adaptive assignments in two ways:
+Teachers can create assignments in two ways:
 
-- **Fully automated** — call `POST /assignments/recommend` and the system selects the exercise with maximum Fisher information for the specified topic. The assignment is ready to assign immediately.
+- **Recommendation-driven** — call `GET /practice/recommend-next?studentId=...` to retrieve the exercise with maximum Fisher information, then pass the returned exercise ID to `POST /practice/assign`. The IRT-selected exercise is ready to assign immediately.
 - **Manual with IRT context** — use `POST /practice/assign` with a `{ studentId, itemIds, dueAt }` body to create an assignment from a hand-picked list. The IRT parameters on those exercises are still used for future recommendations.
 
-Either path creates an `Assignment` record with `kind: ADAPTIVE` and the appropriate `AssignmentTarget` rows for the student.
+Either path creates an assignment record with the appropriate target rows for the student.
 
 <Info>
   BKT and IRT are **complementary models**, not alternatives. BKT tracks *whether* the student knows a topic (the hidden state `pKnown`). IRT describes *how informative* a specific item is at a specific ability level. The practice recommender uses BKT output (`pKnown → θ`) as the input to the IRT item selector (`I(θ)`), combining the two into a single coherent adaptive loop.

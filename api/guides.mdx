@@ -1,7 +1,7 @@
 ---
 title: "Guides API: Teacher Worksheet Upload and Management"
 sidebarTitle: "Guides"
-description: "REST endpoints for creating, ingesting, reviewing, and publishing teacher worksheet guides — including presigned S3 URLs, question editing, and results matrix."
+description: "Manage teacher worksheet guides from PDF upload to publishing. Covers S3 presigned URLs, PDF extraction, question review, solution editing, and results."
 ---
 
 The Guides API manages the full teacher-worksheet lifecycle, from PDF upload to student results. A teacher creates a guide, receives a presigned S3 URL to upload the PDF, triggers extraction, reviews and edits the extracted questions in the wizard UI, and finally publishes — which materialises exercises and creates an assignment for all enrolled students. All endpoints require the `TEACHER` role and a valid JWT.
@@ -29,7 +29,7 @@ Create a new guide record and receive a presigned S3 `PUT` URL for uploading the
 </ParamField>
 
 <ParamField body="fileName" type="string">
-  Original PDF filename. Used to infer the S3 content type when provided.
+  Original PDF filename. Accepted by the API but not persisted — reserved for future content-type inference.
 </ParamField>
 
 <ParamField body="dueAt" type="string">
@@ -621,19 +621,27 @@ curl -X PATCH https://api.innova.app/guides/gd_abc123/submissions/sub_xyz/error-
 A guide progresses through a defined set of statuses. Invalid transitions are rejected with `400 Bad Request` by `assertTransition` (ADR-119).
 
 ```
-UPLOADED
+UPLOADED ──────────────────────────────────────────────────────► ARCHIVED
    │
    ▼
-EXTRACTING ──────────────────► EXTRACTION_FAILED
+EXTRACTING ──────────────────► EXTRACTION_FAILED ──────────────► ARCHIVED
    │                                    │ (retry via POST /ingest)
-   ▼                                    │
+   ▼                                    ▼
 GENERATING_SOLUTIONS ◄──────────────────┘
    │
-   ├──► GENERATION_FAILED
+   ├──────────────────────────────────────────────────────────── ARCHIVED
+   │
+   ├──► GENERATION_FAILED ──────────────────────────────────────► ARCHIVED
    │         │ (retry via POST /ingest)
-   │         │
-   ▼         ▼
-  REVIEW ◄───┘
+   │         ├──► EXTRACTING
+   │         └──► GENERATING_SOLUTIONS
+   │
+   ▼
+  REVIEW ◄─────────────────────── (also from GENERATION_FAILED via retry)
+   │
+   ├──► GENERATING_SOLUTIONS  (re-trigger solution generation without re-extracting)
+   │
+   ├──────────────────────────────────────────────────────────── ARCHIVED
    │
    ▼
 PUBLISHED
@@ -642,14 +650,27 @@ PUBLISHED
 ARCHIVED
 ```
 
+The full set of valid transitions is:
+
+| From | To (allowed) |
+|---|---|
+| `UPLOADED` | `EXTRACTING`, `ARCHIVED` |
+| `EXTRACTING` | `GENERATING_SOLUTIONS`, `EXTRACTION_FAILED`, `ARCHIVED` |
+| `EXTRACTION_FAILED` | `EXTRACTING`, `ARCHIVED` |
+| `GENERATING_SOLUTIONS` | `REVIEW`, `GENERATION_FAILED`, `ARCHIVED` |
+| `GENERATION_FAILED` | `EXTRACTING`, `GENERATING_SOLUTIONS`, `ARCHIVED` |
+| `REVIEW` | `PUBLISHED`, `GENERATING_SOLUTIONS`, `ARCHIVED` |
+| `PUBLISHED` | `ARCHIVED` |
+| `ARCHIVED` | _(none)_ |
+
 | Status | Description |
 |---|---|
 | `UPLOADED` | Guide record created; PDF upload pending or complete. |
 | `EXTRACTING` | PDF extraction worker is running. |
-| `EXTRACTION_FAILED` | Extraction failed. Call `POST /guides/:id/ingest` to retry. |
+| `EXTRACTION_FAILED` | Extraction failed. Call `POST /guides/:id/ingest` to retry (moves back to `EXTRACTING`). |
 | `GENERATING_SOLUTIONS` | LLM solution-generation worker is running for extracted questions. |
-| `GENERATION_FAILED` | Solution generation failed. Call `POST /guides/:id/ingest` to retry. |
-| `REVIEW` | Extraction and generation complete. Teacher reviews questions in the wizard. |
+| `GENERATION_FAILED` | Solution generation failed. Call `POST /guides/:id/ingest` to retry (moves to `EXTRACTING` or `GENERATING_SOLUTIONS`). |
+| `REVIEW` | Extraction and generation complete. Teacher reviews questions in the wizard. Can re-trigger solution generation without re-extracting. |
 | `PUBLISHED` | Guide published; exercises and assignment materialised; visible to students. |
 | `ARCHIVED` | Guide soft-deleted. Hidden from all listings. |
 

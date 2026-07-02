@@ -1,7 +1,7 @@
 ---
-title: "AWS Lambda Functions in Innova Backend Serverless"
+title: "AWS Lambda Functions — Innova Backend Serverless"
 sidebarTitle: "Lambda Functions"
-description: "Reference for all six Lambda functions: handlers, triggers, memory, timeout, and the SQS/S3/cron events that drive each worker."
+description: "Reference for all six Lambda functions: handler paths, memory, timeouts, and the SQS, S3, and EventBridge events that drive each worker."
 ---
 
 Innova Backend Serverless deploys six Lambda functions via Serverless Framework 3, all targeting the `nodejs20.x` runtime in `us-east-1`. One function hosts the entire NestJS REST API; the remaining five are purpose-built event-driven workers that handle async telemetry persistence, LLM classification, OCR transcription, scheduled alert generation, and OCR-to-attempt reprocessing. Every function is bundled by `serverless-esbuild` and shares the same IAM role with scoped SQS and S3 permissions.

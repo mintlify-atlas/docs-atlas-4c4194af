@@ -1,5 +1,5 @@
 ---
-title: "Deploy Innova Backend Serverless to AWS"
+title: "AWS Deployment Guide for Innova Backend Serverless"
 sidebarTitle: "Deployment"
 description: "How to deploy Innova Backend Serverless to AWS Lambda via Serverless Framework, including CI/CD workflows, production config, and the deploy order."
 ---
@@ -24,7 +24,7 @@ Serverless Framework reads `serverless.yml` and deploys **one CloudFormation sta
 This stack **owns** the SQS queues and S3 buckets that `innova-ai-engine` consumes. The required deploy order when provisioning a new environment is: **backend → ai-engine → clients**.
 
 <Warning>
-  Always deploy the backend first when setting up a new environment. The SQS queue ARNs and S3 bucket names created here are exported as CloudFormation stack outputs (`innova-{stage}-LlmClassifyQueueArn`, `innova-{stage}-GuideIngestQueueArn`, etc.) and are imported by `innova-ai-engine` during its own deployment. Deploying ai-engine before backend will cause a CloudFormation import error.
+  Always deploy the backend first when setting up a new environment. The SQS queue ARNs and S3 bucket names created here are exported as CloudFormation stack outputs (`innova-{stage}-LlmClassifyQueueArn`, `innova-{stage}-GuideIngestQueueArn`, `innova-{stage}-ExerciseGenerateQueueArn`, etc.) and are imported by `innova-ai-engine` during its own deployment. Deploying ai-engine before backend will cause a CloudFormation import error.
 </Warning>
 
 ## Manual Deploy
@@ -130,4 +130,13 @@ The stage value is embedded in all resource names, for example:
 | S3 guides bucket | `innova-backend-serverless-dev-guides` | `innova-backend-serverless-prod-guides` |
 | S3 submissions bucket | `innova-submissions-dev` | `innova-submissions-prod` |
 
-CloudFormation stack outputs (`Outputs` section of `serverless.yml`) export queue ARNs prefixed with the stage name (e.g. `innova-dev-GuideIngestQueueArn`, `innova-prod-GuideIngestQueueArn`) so that `innova-ai-engine` can import them regardless of which stage is being deployed.
+CloudFormation stack outputs (`Outputs` section of `serverless.yml`) export queue ARNs prefixed with the stage name so that `innova-ai-engine` can import them regardless of which stage is being deployed:
+
+| Export name | Value |
+|---|---|
+| `innova-{stage}-LlmClassifyQueueArn` | ARN of the LLM classification queue |
+| `innova-{stage}-GuideIngestQueueArn` | ARN of the guide-ingest queue |
+| `innova-{stage}-SolutionGenQueueArn` | ARN of the solution-generation queue |
+| `innova-{stage}-SubmissionGradeQueueArn` | ARN of the submission-grading queue |
+| `innova-{stage}-AttemptReprocessQueueArn` | ARN of the attempt-reprocess queue |
+| `innova-{stage}-ExerciseGenerateQueueArn` | ARN of the exercise-generation queue |

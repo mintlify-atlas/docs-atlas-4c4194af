@@ -1,7 +1,7 @@
 ---
-title: "Attempts API: Submit and Classify Student Math Errors"
+title: "Attempts API: Submit and Classify Student Answers"
 sidebarTitle: "Attempts"
-description: "POST /attempts submits a student answer for rule-engine classification and BKT mastery update. Includes OCR extract and status polling endpoints."
+description: "Submit student answers for rule-engine classification and BKT mastery updates. Also covers OCR extract, ad-hoc solve, status polling, and error reporting."
 ---
 
 The Attempts API is the core ingestion endpoint for the Innova platform. `POST /attempts` accepts a student's answer along with intermediate work steps, runs them synchronously through the rule engine, applies a Bayesian Knowledge Tracing (BKT) mastery update for the matched topic, and enqueues a telemetry event to the SQS FIFO stream. When the rule engine cannot classify an error, the attempt is also forwarded to the async LLM classifier — poll `GET /attempts/:id/status` for the final result.
@@ -16,7 +16,7 @@ The Attempts API is the core ingestion endpoint for the Innova platform. `POST /
   pipeline; a UUID is generated automatically when omitted.
 </Note>
 
-Ingest one student attempt. The rule engine runs synchronously and the response is returned immediately. If `errorTag` is `UNCLASSIFIED` in the response the attempt has also been forwarded to the LLM classifier — use `GET /attempts/:id/status` to poll for the upgraded tag.
+Ingest one student attempt. The rule engine runs synchronously and the response is returned immediately. If `errorTagCode` is `UNCLASSIFIED` in the response the attempt has also been forwarded to the LLM classifier — use `GET /attempts/:id/status` to poll for the upgraded tag.
 
 **POST** `/attempts`
 
@@ -71,13 +71,11 @@ Ingest one student attempt. The rule engine runs synchronously and the response 
 
 ```json
 {
-  "data": {
-    "attemptId": "uuid",
-    "isCorrect": false,
-    "errorTag": "BORROW_OMITTED",
-    "classifierSource": "rule",
-    "pKnown": 0.42
-  }
+  "attemptId": "uuid",
+  "isCorrect": false,
+  "errorTagCode": "BORROW_OMITTED",
+  "classifierSource": "RULE",
+  "confidence": 0.92
 }
 ```
 
@@ -94,7 +92,7 @@ Ingest one student attempt. The rule engine runs synchronously and the response 
 </ResponseField>
 
 <ResponseField name="classifierSource" type="string">
-  `RULE` when the rule engine produced the tag; `LLM` when the attempt was forwarded to the async LLM worker (only returned as `LLM` on UNCLASSIFIED attempts at this stage — the tag will be upgraded after async processing).
+  `RULE` when the rule engine produced the tag; `LLM` when the attempt was forwarded to the async LLM worker (only set to `LLM` on UNCLASSIFIED attempts — the tag will be upgraded after async processing).
 </ResponseField>
 
 <ResponseField name="confidence" type="number">
@@ -157,7 +155,7 @@ Create a `PENDING` attempt for an ad-hoc scan that has no guide context. Use thi
   Course UUID for mastery context. Optional.
 </ParamField>
 
-<ParamField body="gradeLevel" type="number">
+<ParamField body="gradeLevel" type="integer">
   Grade level between `1` and `12`. Defaults to `7` when not provided.
 </ParamField>
 

@@ -1,7 +1,7 @@
 ---
-title: "Admin API: Error Tag Catalog Management"
+title: "Admin API: Error Tag Catalog and Pipeline Controls"
 sidebarTitle: "Admin"
-description: "ADMIN-role endpoints for browsing the live error-tag catalog with keyset pagination and promoting or deprecating error tags."
+description: "ADMIN-role endpoints for browsing the live error-tag catalog with keyset pagination and for promoting or deprecating individual error tags."
 ---
 
 The Admin API allows ADMIN-role users to manage the error tag catalog — the taxonomy of 2,600+ procedural error codes aligned to the Chilean curriculum. This is the backend source of truth synced from the `innova-ai-engine` taxonomy. Admins can browse the live catalog with fast keyset pagination, filter by domain or status, and promote or deprecate individual tags to control which codes the AI classifier can assign.
@@ -53,33 +53,31 @@ curl "https://api.example.com/admin/error-tags?status=ACTIVE&domainCode=ARITH&li
 
 ```json
 {
-  "data": {
-    "items": [
-      {
-        "code": "ARITH_ADD_CARRY_OMITTED_G3",
-        "name": "Carry omitted",
-        "domainCode": "ARITH",
-        "domainName": "Arithmetic",
-        "subdomainCode": "addition",
-        "source": "CURATED",
-        "status": "ACTIVE",
-        "severity": "MED",
-        "applicableGrades": [3, 4],
-        "diagnosticHint": "Student adds column sums without propagating the carry digit."
-      }
-    ],
-    "nextCursor": "ARITH_ADD_CARRY_OMITTED_G3",
-    "total": 312,
-    "statusCounts": {
-      "active": 2624,
-      "draft": 18,
-      "deprecated": 45
-    },
-    "domains": [
-      { "code": "ARITH", "name": "Arithmetic", "count": 312 },
-      { "code": "FRACT", "name": "Fractions", "count": 198 }
-    ]
-  }
+  "items": [
+    {
+      "code": "ARITH_ADD_CARRY_OMITTED_G3",
+      "name": "Carry omitted",
+      "domainCode": "ARITH",
+      "domainName": "Arithmetic",
+      "subdomainCode": "addition",
+      "source": "CURATED",
+      "status": "ACTIVE",
+      "severity": "MED",
+      "applicableGrades": [3, 4],
+      "diagnosticHint": "Student adds column sums without propagating the carry digit."
+    }
+  ],
+  "nextCursor": "ARITH_ADD_CARRY_OMITTED_G3",
+  "total": 312,
+  "statusCounts": {
+    "active": 2624,
+    "draft": 18,
+    "deprecated": 45
+  },
+  "domains": [
+    { "code": "ARITH", "name": "Arithmetic", "count": 312 },
+    { "code": "FRACT", "name": "Fractions", "count": 198 }
+  ]
 }
 ```
 

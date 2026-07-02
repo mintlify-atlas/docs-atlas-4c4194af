@@ -1,7 +1,7 @@
 ---
 title: "Get started with Innova Backend Serverless"
 sidebarTitle: "Quickstart"
-description: "Set up the Innova API locally, run your first authenticated request, and submit a student attempt in under ten minutes."
+description: "Set up the Innova API locally, configure environment variables, seed Postgres, and submit your first authenticated student attempt in under ten minutes."
 ---
 
 By the end of this guide you will have the Innova API running on `http://localhost:3000`, a valid JWT in hand, and a successful student attempt response from the rule engine — all without touching real AWS infrastructure. Local SQS and S3 are emulated by LocalStack inside Docker, so every code path (including the telemetry FIFO queue and the LLM fallback queue) works on your laptop.
@@ -39,7 +39,7 @@ By the end of this guide you will have the Innova API running on `http://localho
     cp .env.example .env
     ```
 
-    Open `.env` and set at minimum the five required variables below. Leave optional variables (AI provider keys, Resend, CORS) blank for local development.
+    Open `.env` and set at minimum the six required variables below. Leave optional variables (AI provider keys, Resend) blank for local development.
 
     | Variable | Description | Example value |
     |---|---|---|
@@ -48,6 +48,7 @@ By the end of this guide you will have the Innova API running on `http://localho
     | `SUPABASE_URL` | Your Supabase project URL | `https://<project-ref>.supabase.co` |
     | `SUPABASE_SERVICE_ROLE_KEY` | Server-only admin key (bypasses RLS) | From Supabase dashboard → Settings → API |
     | `AWS_REGION` | AWS region for SQS/S3 resources | `us-east-1` |
+    | `CORS_ORIGINS` | Comma-separated allowed browser origins — **required at boot** | `http://localhost:3001,http://localhost:3002` |
 
     The remaining `SQS_*` URLs in `.env.example` are pre-filled with LocalStack-compatible placeholders. Swap in real ARNs only when deploying to AWS.
   </Step>
@@ -76,11 +77,13 @@ By the end of this guide you will have the Innova API running on `http://localho
     pnpm prisma db seed
     ```
 
-    To also import the full `innova-ai-engine` error taxonomy into the `ErrorTag` table (required for the admin catalog and LLM classifier), run:
+    To also import the full `innova-ai-engine` error taxonomy into the `ErrorTag` table (required for the admin catalog and LLM classifier), run the full seed script instead of the plain seed:
 
     ```bash
     pnpm seed:full
     ```
+
+    <Note>`pnpm seed:full` already runs `prisma db seed` internally — you do not need to run both.</Note>
   </Step>
 
   <Step title="Start the dev server">
@@ -93,20 +96,20 @@ By the end of this guide you will have the Innova API running on `http://localho
     NestJS will print its bootstrap log to the terminal. Wait for the `Nest application successfully started` message — the server is now listening on `http://localhost:3000`.
   </Step>
 
-  <Step title="Verify health">
-    In a separate terminal, confirm the API is up:
+  <Step title="Verify the server is up">
+    In a separate terminal, confirm the API is responding:
 
     ```bash
-    curl http://localhost:3000/health
+    curl http://localhost:3000/
     ```
 
     Expected response:
 
-    ```json
-    { "status": "ok" }
+    ```
+    Innova Backend Serverless is running!
     ```
 
-    A `200 OK` with this body means the NestJS app, Prisma connection, and Mongoose connection all initialised successfully.
+    A `200 OK` with this message means the NestJS app bootstrapped successfully and all module connections (Prisma, Mongoose) initialised.
   </Step>
 
   <Step title="Browse Swagger UI">
@@ -118,23 +121,37 @@ By the end of this guide you will have the Innova API running on `http://localho
 
 ## Your first API call
 
+<Note>
+  In local development, the API uses a **local HS256 JWT** (issued by `POST /auth/login`) rather than a Supabase JWKS RS256 token. Both token types are validated by the same `SupabaseAuthGuard` — the guard falls through to the local strategy when no Supabase `JWKS` is reachable. In production, all tokens are RS256 JWTs issued by Supabase Auth.
+</Note>
+
 ### 1. Obtain a JWT
 
-Log in with a demo teacher account to receive a Supabase JWT. If you have not created demo users yet, see the [tip below](#seed-demo-auth-users) about `pnpm seed:auth`.
+Log in with a demo teacher account to receive an access token. If you have not created demo users yet, see the [tip below](#seed-demo-auth-users) about `pnpm seed:auth`.
 
 ```bash
 curl -X POST http://localhost:3000/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"email":"teacher@demo.com","password":"your_password"}'
+  -d '{"email":"teacher@innova.demo","password":"Innova123!"}'
 ```
 
-A successful response returns an `accessToken` (RS256 JWT signed by Supabase):
+A successful response returns an HS256-signed `accessToken` plus a `refreshToken` and the user profile:
 
 ```json
 {
   "data": {
-    "accessToken": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...",
-    "user": { "id": "...", "email": "teacher@demo.com", "role": "TEACHER" }
+    "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+    "refreshToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+    "tokenType": "Bearer",
+    "expiresInSeconds": 3600,
+    "user": {
+      "id": "<user-uuid>",
+      "email": "teacher@innova.demo",
+      "role": "TEACHER",
+      "profileId": "<teacher-uuid>",
+      "supabaseUid": null,
+      "tokenVersion": 0
+    }
   }
 }
 ```
@@ -143,7 +160,7 @@ Copy the value of `accessToken` — you will pass it as a Bearer token in every 
 
 ### 2. Submit a student attempt
 
-Send a `POST /attempts` request with the student's `steps` array and `finalAnswer`. The rule engine will classify the procedural error synchronously and return the `errorTag` and updated `pKnown` mastery value in the response.
+Send a `POST /attempts` request with the student's `rawSteps` array, `topicCode`, `expectedAnswer`, and `studentAnswer`. The rule engine classifies the procedural error synchronously and returns the `errorTag` and updated `pKnown` mastery value in the response.
 
 ```bash
 curl -X POST http://localhost:3000/attempts \
@@ -151,10 +168,14 @@ curl -X POST http://localhost:3000/attempts \
   -H 'Authorization: Bearer <YOUR_JWT>' \
   -d '{
     "studentId": "<student-uuid>",
+    "topicCode": "T-SUB-BORROW",
     "exerciseId": "<exercise-uuid>",
-    "steps": ["23", "-", "17", "=", "14"],
-    "finalAnswer": "14",
-    "isCorrect": false
+    "rawSteps": [
+      { "expression": "53 - 26 = 33", "isFinal": false },
+      { "expression": "33", "isFinal": true }
+    ],
+    "expectedAnswer": 27,
+    "studentAnswer": 33
   }'
 ```
 
@@ -173,7 +194,7 @@ A classified response looks like:
 }
 ```
 
-If the rule engine could not classify the error, `errorTag` will be `"UNCLASSIFIED"` and the attempt is queued for async LLM classification via SQS.
+If the rule engine could not classify the error, `errorTag` will be `"UNCLASSIFIED"` and the attempt is queued for async LLM classification via SQS. Poll `GET /attempts/:id/status` for the resolved classification.
 
 ## Useful development commands
 

@@ -31,22 +31,20 @@ curl "https://api.example.com/alerts?courseId=course-uuid-here" \
 **Example response:**
 
 ```json
-{
-  "data": [
-    {
-      "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-      "alertType": "LOW_MASTERY",
-      "severity": "HIGH",
-      "teacherId": "teacher-uuid",
-      "courseId": "course-uuid",
-      "topicId": "topic-uuid",
-      "studentId": "student-uuid",
-      "payload": { "pKnown": 0.15, "attemptsCount": 8 },
-      "createdAt": "2024-01-15T10:00:00.000Z",
-      "resolvedAt": null
-    }
-  ]
-}
+[
+  {
+    "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+    "alertType": "LOW_MASTERY",
+    "severity": "HIGH",
+    "teacherId": "teacher-uuid",
+    "courseId": "course-uuid",
+    "topicId": "topic-uuid",
+    "studentId": "student-uuid",
+    "payload": { "pKnown": 0.15, "attemptsCount": 8 },
+    "createdAt": "2024-01-15T10:00:00.000Z",
+    "resolvedAt": null
+  }
+]
 ```
 
 <ResponseField name="id" type="string">Alert UUID.</ResponseField>

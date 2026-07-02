@@ -1,7 +1,7 @@
 ---
 title: "Procedural Math Error Detection with the Rule Engine"
 sidebarTitle: "Rule Engine"
-description: "How the deterministic Strategy + Factory rule engine classifies procedural arithmetic errors in under 5 ms, covering 11 math topic domains."
+description: "How the deterministic Strategy + Factory rule engine classifies procedural arithmetic errors in under 5 ms across 19 subdomain codes and 7 math domains."
 ---
 
 The rule engine is Innova's first layer of error classification. Every student attempt passes through it before anything else — no network call, no AI inference. The design is grounded in Brown & VanLehn's (1980) **Repair Theory**, which established that procedural arithmetic errors are not random: students apply consistent but faulty procedures that can be catalogued. By encoding those known "bugs" as deterministic rules, Innova can classify the majority of errors instantly and with high confidence, reserving the more expensive LLM path for genuinely ambiguous cases.
@@ -34,7 +34,7 @@ This keeps strategies fully decoupled: adding support for a new subdomain means 
 
 ## Supported Topics
 
-The factory registry maps 19 subdomain codes to their concrete strategy classes across 11 math domains.
+The factory registry maps 19 subdomain codes to their concrete strategy classes across 7 math domains.
 
 | Subdomain code | Strategy class | Example error types |
 |---|---|---|
@@ -114,7 +114,7 @@ The `evidence` array is optional but strongly encouraged — it is logged and su
 
 ## Example: Subtraction Borrow Strategy
 
-The `SubtractionBorrowStrategy` implements eight deterministic rules in priority order. Here is an excerpt showing the first three:
+The `SubtractionBorrowStrategy` implements eight deterministic rules in priority order. Here is an excerpt showing the first four:
 
 ```typescript
 // subtraction-borrow.strategy.ts (excerpt)
@@ -160,8 +160,25 @@ export class SubtractionBorrowStrategy implements RuleEngineStrategy {
       }
     }
 
-    // Rule 4: borrowing from zero
-    if (tensM === 0 && Math.floor(minuend / 100) % 10 > 0 && unitsS > unitsM) {
+    // Rule 3: borrow omitted at hundreds column
+    const hundredsM = Math.floor(minuend / 100) % 10;
+    const hundredsS = Math.floor(subtrahend / 100) % 10;
+    const tensForHundreds = Math.floor(minuend / 10) % 10;
+    if (
+      hundredsS > hundredsM &&
+      tensForHundreds === 0 &&
+      studentAnswer === noBorrowResult
+    ) {
+      return {
+        isCorrect: false,
+        errorType: 'ARITH_SUB_BORROW_OMITTED_HUNDREDS_G3',
+        confidence: 0.91,
+        evidence: [`Hundreds column ${hundredsM}-${hundredsS} without borrow`],
+      };
+    }
+
+    // Rule 4: borrowing from zero — tens is 0, hundreds exist, borrow propagation failed
+    if (tensM === 0 && hundredsM > 0 && unitsS > unitsM) {
       return {
         isCorrect: false,
         errorType: 'ARITH_SUB_BORROW_FROM_ZERO_G3',
